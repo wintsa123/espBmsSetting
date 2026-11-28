@@ -1,9 +1,9 @@
 {
-  "versionCode": 8,
-  "versionName": "0.4.4",
+  "versionCode": 9,
+  "versionName": "0.4.5",
   "url": "/apk/两轮智控.apk",
-  "size": 4101064,
-  "note": "新版网页投屏与连接返回修复；状态栏背景跟随主题，标题避让状态栏，底部铺满屏幕",
-  "publishedAt": "2026-11-19T02:26:45+08:00",
-  "sha256": "a9b2e8b9276e5a5bfa0e8609c10d8ab7196d460f0fbdeb42434ba621b44e5514"
+  "size": 4132152,
+  "note": "修复蓝牙连接状态、热点状态和导航路线显示；改进音乐歌名、歌词与播放状态同步。",
+  "publishedAt": "2026-11-28T17:43:00+08:00",
+  "sha256": "8a091619fb38b39aa8c7c5e397826da35eb2f7488cff2b278566acfde26c87de"
 }
