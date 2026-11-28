@@ -49,12 +49,15 @@ function companionTheme() {
 type Transport = "http" | "ble";
 type NativeTransportPreference = { transport: Transport; address?: string };
 const NATIVE_TRANSPORT_KEY = "bms-native-panel-transport";
+const DEFAULT_WIFI_ORIGIN = "http://192.168.4.1";
+const WIFI_RETRY_MS = 10000;
 
 function readNativeTransportPreference(): NativeTransportPreference | undefined {
   try {
     const saved = JSON.parse(window.localStorage.getItem(NATIVE_TRANSPORT_KEY) || "null");
-    if (saved?.transport === "ble") return { transport: "ble" };
-    if (saved?.transport === "http") return { transport: "http", address: typeof saved.address === "string" ? saved.address : "" };
+    if (saved?.transport === "ble" || saved?.transport === "http") {
+      return { transport: saved.transport, address: typeof saved.address === "string" ? saved.address : undefined };
+    }
   } catch { /* Storage may be unavailable in the WebView. */ }
 }
 type Tab = "overview" | "rides" | "device";
@@ -84,6 +87,13 @@ type Status = {
   pack_voltage_mv?: number | null;
   bms_capacity_estimate_mah?: number | null;
   bms_capacity_estimate_state?: "ready" | "estimating" | "unsupported";
+};
+
+type NativeWifiCheck = {
+  address: string;
+  retryAt: number;
+  status?: Status;
+  request?: Promise<Status>;
 };
 
 type RidePeak = {
@@ -359,9 +369,6 @@ export default function App() {
   const [webLanguage, setWebLanguage] = useState<Language>();
   const language = webLanguage ?? deviceLanguage;
   const zh = language === "zh";
-  const castParams = new URLSearchParams(webFeature === "cast" && window.location.search ? window.location.search : "v=1");
-  castParams.set("host", "192.168.4.1");
-  castParams.set("lang", language);
   const openFeature = (page: WebFeature) => {
     featureTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     window.history.pushState({ ...window.history.state, dashboardFeature: page }, "", `#${page}`);
@@ -415,8 +422,7 @@ export default function App() {
   const preferredNativeTransport = useRef(savedNativeTransport?.transport);
   const pendingConnectionSettings = useRef(false);
   const nativeRecovery = useRef({ inFlight: false, retryAt: 0 });
-  const [transport, setTransport] = useState<Transport>(() => webFeature === "cast" ? "http"
-    : savedNativeTransport?.transport ?? (native?.bleConnected() ? "ble" : "http"));
+  const [transport, setTransport] = useState<Transport>(() => savedNativeTransport?.transport ?? (native?.bleConnected() ? "ble" : "http"));
   const [tab, setTab] = useState<Tab>("overview");
   const [homeEditing, setHomeEditing] = useState(false);
   const [deviceSheet, setDeviceSheet] = useState<DeviceSheet | null>(null);
@@ -436,9 +442,19 @@ export default function App() {
         versionCode: typeof info?.versionCode === "number" ? info.versionCode : undefined };
     } catch { return {}; }
   });
-  const [deviceAddress, setDeviceAddress] = useState(savedNativeTransport?.address ?? "");
-  const castAddress = webFeature === "cast" ? new URLSearchParams(window.location.search).get("host") : null;
-  const baseUrl = normalizeBaseUrl(castAddress || deviceAddress);
+  const [nativeWifiAddress, setNativeWifiAddress] = useState(() => normalizeBaseUrl(savedNativeTransport?.address?.trim() || native?.getRememberedWifiHost?.() || ""));
+  const [deviceAddress, setDeviceAddress] = useState(native && nativeWifiAddress !== DEFAULT_WIFI_ORIGIN ? nativeWifiAddress : "");
+  const nativeWifi = useRef<NativeWifiCheck>({ address: nativeWifiAddress, retryAt: 0 });
+  const [nativeWifiReachable, setNativeWifiReachable] = useState(false);
+  const baseUrl = native ? nativeWifiAddress : normalizeBaseUrl(deviceAddress);
+  const castParams = new URLSearchParams(webFeature === "cast" && window.location.search ? window.location.search : "v=1");
+  const castOrigin = normalizeBaseUrl(castParams.get("host") || baseUrl);
+  if (webFeature === "cast") {
+    // The Android deep link takes a host, while browser requests take an origin.
+    try { castParams.set("host", new URL(castOrigin).host); }
+    catch { castParams.set("host", new URL(DEFAULT_WIFI_ORIGIN).host); }
+    castParams.set("lang", language);
+  }
   const [status, setStatus] = useState<Status>({});
   const hotspotStatusRevision = useRef(0);
   const localDeviceAddressSpace = useRef<{ origin: string; options: RequestInit } | undefined>(undefined);
@@ -455,7 +471,7 @@ export default function App() {
   const [sessions, setSessions] = useState<RideSession[]>([]);
   const [historyAvailable, setHistoryAvailable] = useState(false);
   const [connections, setConnections] = useState<Record<Transport, boolean>>({ ble: false, http: false });
-  const connected = connections[transport];
+  const connected = connections[transport] && (!native || transport !== "http" || nativeWifiReachable);
   const [nativeBleConnected, setNativeBleConnected] = useState(() => native?.bleConnected() ?? false);
   const rideData = useRideData(sessions, connected, transport === "http", `${transport}:${baseUrl}`, api);
   const phoneRef = useRef<HTMLDivElement>(null);
@@ -480,6 +496,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [ble, setBle] = useState<BleState>({});
   const transportRef = useRef<Transport>(transport);
+  const routeRevision = useRef(0);
   const bleRef = useRef<BleState>({});
   const bleQueue = useRef<Promise<unknown>>(Promise.resolve());
   const pendingBle = useRef(new Map<number, PendingBle>());
@@ -501,18 +518,15 @@ export default function App() {
   }, [message]);
 
   useEffect(() => {
+    if (native || !connections.http || transport !== "ble" || webFeature === "cast") return;
     const timer = window.setInterval(async () => {
       if (document.hidden || busy) return;
-      if (connections.ble && native && !native.bleConnected()) {
-        setConnections(current => ({ ...current, ble: false }));
-      }
-      if (connections.http && transport === "ble") {
-        try { await httpApi("/api/status"); }
-        catch { setConnections(current => ({ ...current, http: false })); }
-      }
+      const revision = routeRevision.current;
+      try { await httpApi("/api/status"); }
+      catch { if (revision === routeRevision.current) setConnections(current => ({ ...current, http: false })); }
     }, 5000);
     return () => window.clearInterval(timer);
-  }, [connections.ble, connections.http, transport, baseUrl, busy, native]);
+  }, [connections.http, transport, baseUrl, busy, native, webFeature]);
 
   useEffect(() => {
     const pending = new Map<string, { resolve: (value: unknown) => void; reject: (reason: Error) => void; timer: number }>();
@@ -544,53 +558,68 @@ export default function App() {
 
   useEffect(() => {
     if (!native) return;
-    const updateNativeBleConnection = () => {
+    const updateNativeConnections = (foreground = false) => {
       if (document.hidden) return;
       const ready = native.bleConnected();
       setNativeBleConnected(ready);
+      if (!ready) setConnections(current => current.ble ? { ...current, ble: false } : current);
       if (webFeature || busy || pendingConnectionSettings.current || !window.bmsNativeRequest) return;
 
-      const next = preferredNativeTransport.current ?? (ready ? "ble" : undefined);
-      if (!next || (next === "ble" && !ready) || (next === transportRef.current && connections[next])) return;
+      const next = preferredNativeTransport.current ?? (ready ? "ble" : "http");
+      const wifi = nativeWifi.current;
       const recovery = nativeRecovery.current;
-      if (recovery.inFlight || Date.now() < recovery.retryAt) return;
-      recovery.inFlight = true;
-      setCurrentTransport(next);
-      void run("", async () => {
-        try {
-          await refresh();
-          await loadManifest();
-        } catch {
-          recovery.retryAt = Date.now() + 5000;
-        } finally {
-          recovery.inFlight = false;
-        }
-      });
+      const canRecover = next === "ble" ? ready : !!wifi.status && !wifi.request;
+      if (canRecover && (next !== transportRef.current || !connections[next]) &&
+          !recovery.inFlight && Date.now() >= recovery.retryAt) {
+        recovery.inFlight = true;
+        setCurrentTransport(next);
+        void run("", async () => {
+          try {
+            await refresh(next === "http" ? wifi.status : undefined);
+            await loadManifest();
+          } catch {
+            recovery.retryAt = Date.now() + 5000;
+          } finally {
+            recovery.inFlight = false;
+          }
+        });
+        return;
+      }
+
+      // Probe only the panel API. Wi-Fi can be associated with a different network.
+      // The active HTTP refresh owns routine checks while Wi-Fi is the business transport.
+      const activeHttp = transportRef.current === "http" && connections.http && !!wifi.status;
+      if (!recovery.inFlight && !wifi.request && (foreground || (!activeHttp && Date.now() >= wifi.retryAt))) {
+        void requestNativeWifiStatus().catch(() => {});
+      }
     };
     let active = true;
-    queueMicrotask(() => { if (active) updateNativeBleConnection(); });
-    const timer = window.setInterval(updateNativeBleConnection, 1000);
-    document.addEventListener("visibilitychange", updateNativeBleConnection);
+    const poll = () => updateNativeConnections();
+    const onVisibility = () => updateNativeConnections(true);
+    queueMicrotask(() => { if (active) poll(); });
+    const timer = window.setInterval(poll, 1000);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       active = false;
       window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", updateNativeBleConnection);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [native, webFeature, busy, connections, baseUrl]);
+  }, [native, webFeature, busy, connections, baseUrl, nativeWifiReachable]);
 
   useEffect(() => {
-    if (!connected || busy) return;
+    if (!connected || busy || webFeature === "cast") return;
     let refreshing = false;
     const timer = window.setInterval(async () => {
-      if (refreshing || document.hidden) return;
+      if (refreshing || document.hidden || pendingConnectionSettings.current) return;
       refreshing = true;
       try { await refresh(); } catch (error) { setMessage(error instanceof Error ? error.message : String(error)); }
       finally { refreshing = false; }
     }, 5000);
     return () => window.clearInterval(timer);
-  }, [connected, busy, baseUrl, transport]);
+  }, [connected, busy, baseUrl, transport, webFeature]);
 
   function setCurrentTransport(next: Transport) {
+    if (transportRef.current !== next) routeRevision.current++;
     transportRef.current = next;
     setTransport(next);
   }
@@ -617,7 +646,7 @@ export default function App() {
       throw new Error("设备连接方式已切换");
     }
     if (native && window.bmsNativeRequest) {
-      return window.bmsNativeRequest(options.method || "GET", path, String(options.body || ""), transportRef.current === "ble" ? "ble" : baseUrl);
+      return window.bmsNativeRequest(options.method || "GET", path, String(options.body || ""), transportRef.current === "ble" ? "ble" : nativeWifi.current.address);
     }
     const currentBle = bleRef.current;
     if (transportRef.current === "ble" && currentBle.tx && currentBle.rx) {
@@ -632,13 +661,13 @@ export default function App() {
     return httpApi(path, options);
   }
 
-  async function httpApi(path: string, options: DeviceRequestOptions = {}): Promise<unknown> {
-    if (native && window.bmsNativeRequest) return window.bmsNativeRequest(options.method || "GET", path, String(options.body || ""), baseUrl);
+  async function httpApi(path: string, options: DeviceRequestOptions = {}, origin = native ? nativeWifi.current.address : baseUrl): Promise<unknown> {
+    if (native && window.bmsNativeRequest) return window.bmsNativeRequest(options.method || "GET", path, String(options.body || ""), origin);
     const { transport: _transport, retryLocalAddress, ...init } = options;
     const headers = new Headers(init.headers || {});
     if (init.body && !headers.has("content-type")) headers.set("content-type", "application/json");
 
-    const response = await fetchLocalDevice(normalizeBaseUrl(baseUrl) + path, {
+    const response = await fetchLocalDevice(origin + path, {
       ...init,
       headers,
       mode: "cors",
@@ -646,6 +675,31 @@ export default function App() {
     }, retryLocalAddress);
     if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
     return response.headers.get("content-type")?.includes("application/json") ? response.json() : response.text();
+  }
+
+  function requestNativeWifiStatus(): Promise<Status> {
+    const wifi = nativeWifi.current;
+    if (wifi.request) return wifi.request;
+    wifi.request = httpApi("/api/status", {}, wifi.address).then(value => {
+      const status = value as Status | null;
+      if (typeof status?.version !== "string" || !status.version.trim() || typeof status.setup_ap_enabled !== "boolean") {
+        throw new Error(zh ? "??????????? Wi-Fi ?????" : "Panel status unavailable. Check Wi-Fi and the panel address.");
+      }
+      wifi.status = status;
+      if (nativeWifi.current === wifi) setNativeWifiReachable(true);
+      return status;
+    }).catch(error => {
+      wifi.status = undefined;
+      if (nativeWifi.current === wifi) {
+        setNativeWifiReachable(false);
+        setConnections(current => current.http ? { ...current, http: false } : current);
+      }
+      throw error;
+    }).finally(() => {
+      wifi.request = undefined;
+      wifi.retryAt = Date.now() + (wifi.status ? 5000 : WIFI_RETRY_MS);
+    });
+    return wifi.request;
   }
 
   async function fetchLocalDevice(url: string, options: RequestInit, retry = true) {
@@ -762,9 +816,10 @@ export default function App() {
   }
 
   function openConnectionSettings(kind: Transport) {
+    const address = kind === "http" ? normalizeBaseUrl(deviceAddress) : nativeWifi.current.address;
     const connect = async () => {
       try {
-        await (kind === "http" ? connectHttp() : connectBle());
+        await (kind === "http" ? connectHttp(address) : connectBle());
       } finally {
         pendingConnectionSettings.current = false;
       }
@@ -774,11 +829,13 @@ export default function App() {
       preferredNativeTransport.current = kind;
       nativeRecovery.current.retryAt = 0;
       try {
-        const preference: NativeTransportPreference = kind === "http" ? { transport: kind, address: deviceAddress.trim() } : { transport: kind };
+        const preference: NativeTransportPreference = { transport: kind, address };
         window.localStorage.setItem(NATIVE_TRANSPORT_KEY, JSON.stringify(preference));
       } catch { /* The current page still remembers the choice. */ }
     }
-    if (!native?.openConnectionSettings) { void connect(); return; }
+    const alreadyAvailable = kind === "ble" ? native?.bleConnected()
+      : nativeWifi.current.address === address && nativeWifiReachable;
+    if (!native?.openConnectionSettings || alreadyAvailable) { void connect(); return; }
     window.bmsConnectionSettingsClosed = () => {
       delete window.bmsConnectionSettingsClosed;
       void connect();
@@ -786,8 +843,15 @@ export default function App() {
     native.openConnectionSettings(kind);
   }
 
-  async function connectHttp() {
+  async function connectHttp(address: string) {
     await run("", async () => {
+      if (native && address !== nativeWifi.current.address) {
+        routeRevision.current++;
+        nativeWifi.current = { address, retryAt: 0 };
+        setNativeWifiAddress(address);
+        setNativeWifiReachable(false);
+        setConnections(current => ({ ...current, http: false }));
+      }
       setCurrentTransport("http");
       await refresh();
       await loadManifest();
@@ -797,7 +861,7 @@ export default function App() {
   async function connectBle() {
     await run("", async () => {
       if (native) {
-        native.connectBle();
+        if (!native.bleConnected()) native.connectBle();
         const deadline = Date.now() + 20000;
         while (!native.bleConnected()) {
           await new Promise((resolve) => window.setTimeout(resolve, 250));
@@ -850,26 +914,44 @@ export default function App() {
     setStatus(current => ({ ...current, setup_ap_enabled: enabled }));
   }
 
-  async function refresh() {
+  async function refresh(knownWifiStatus?: Status) {
     const link = transportRef.current;
+    const revision = routeRevision.current;
     const hotspotRevision = hotspotStatusRevision.current;
     let data: Status;
-    try { data = (await api("/api/status")) as Status; }
-    catch (error) { setConnections(current => ({ ...current, [link]: false })); setStatus({}); setSessions([]); setRideRecords([]); setHistoryAvailable(false); throw error; }
+    try {
+      data = link === "http" && native
+        ? knownWifiStatus ?? await requestNativeWifiStatus()
+        : (await api("/api/status")) as Status;
+    } catch (error) {
+      if (revision !== routeRevision.current) return;
+      setConnections(current => ({ ...current, [link]: false }));
+      setStatus({});
+      setSessions([]);
+      setRideRecords([]);
+      setHistoryAvailable(false);
+      throw error;
+    }
+    if (revision !== routeRevision.current) return;
     setStatus(current => hotspotRevision === hotspotStatusRevision.current
       ? data : { ...data, setup_ap_enabled: current.setup_ap_enabled });
     setConnections(current => ({ ...current, [link]: true }));
     try {
       const history = (await api("/api/history/sessions")) as { ready?: boolean; sessions?: RideSession[] };
+      if (revision !== routeRevision.current) return;
       setSessions(Array.isArray(history.sessions) ? [...history.sessions].sort((a, b) => b.id - a.id) : []);
       setHistoryAvailable(history.ready === true);
-    } catch { setSessions([]); setHistoryAvailable(false); }
-    if (transportRef.current === "ble") { setRideRecords([]); return; }
+    } catch {
+      if (revision !== routeRevision.current) return;
+      setSessions([]);
+      setHistoryAvailable(false);
+    }
+    if (link === "ble") { setRideRecords([]); return; }
     try {
       const history = (await httpApi("/api/bms/ride-records")) as RideRecordsResponse;
-      setRideRecords(Array.isArray(history.records) ? history.records : []);
+      if (revision === routeRevision.current) setRideRecords(Array.isArray(history.records) ? history.records : []);
     } catch {
-      setRideRecords([]);
+      if (revision === routeRevision.current) setRideRecords([]);
     }
   }
 
@@ -1090,7 +1172,7 @@ export default function App() {
           { id: "vehicle", title: language === "zh" ? "爱车状态" : "Vehicle status", width: 4, height: 3, initial: true, content: <article className="card hero-card">
           <div className="hero-top" role="status">{(["ble", "http"] as const).map(link => {
             const label = link === "ble" ? (language === "zh" ? "蓝牙" : "Bluetooth") : "Wi-Fi";
-            const linkConnected = link === "ble" && native ? nativeBleConnected : connections[link];
+            const linkConnected = native ? (link === "ble" ? nativeBleConnected : nativeWifiReachable) : connections[link];
             const description = `${language === "zh" ? "手机与 ESP32" : "Phone to ESP32"} · ${label} · ${t(linkConnected ? "connected" : "disconnected")}`;
             return <span key={link} className={`chip${linkConnected ? " accent" : ""}`} aria-label={description} title={description}><DashboardIcon name={link === "ble" ? "bt" : "wifi"} size={14} /><i className="dot" />{label}</span>;
           })}</div>
@@ -1142,9 +1224,12 @@ export default function App() {
               <summary>{zh ? "自定义局域网地址" : "Custom LAN address"}</summary>
               <label>{t("deviceAddress")}<input type="url" value={deviceAddress} disabled={busy} placeholder="http://192.168.4.1" onChange={event => {
                 setDeviceAddress(event.target.value);
-                if (normalizeBaseUrl(event.target.value) !== baseUrl && connections.http) {
-                  setConnections(current => ({ ...current, http: false }));
-                  if (transport === "http") { setStatus({}); setManifest(undefined); setSessions([]); setRideRecords([]); setHistoryAvailable(false); }
+                if (!native && normalizeBaseUrl(event.target.value) !== baseUrl) {
+                  routeRevision.current++;
+                  if (connections.http) {
+                    setConnections(current => ({ ...current, http: false }));
+                    if (transport === "http") { setStatus({}); setManifest(undefined); setSessions([]); setRideRecords([]); setHistoryAvailable(false); }
+                  }
                 }
               }} /></label>
             </details>
@@ -1211,7 +1296,7 @@ export default function App() {
           <h1 id="feature-title" tabIndex={-1} ref={featureHeading}>{featureTitle}</h1>
         </header>
         <div className="feature-page-content">
-          {webFeature === "cast" && <WebCast zh={zh} origin={baseUrl} request={httpApi} appLink={`fuckingbms://cast/v1?${castParams}`} />}
+          {webFeature === "cast" && <WebCast zh={zh} origin={castOrigin} request={(path, options) => httpApi(path, options, castOrigin)} appLink={`fuckingbms://cast/v1?${castParams}`} />}
           {webFeature === "navigation" && <WebNavigation zh={zh} origin={baseUrl} request={httpApi} />}
         </div>
       </main>}
@@ -1342,7 +1427,8 @@ function TabButton({ active, icon, label, tab, onClick }: { active: boolean; ico
 }
 
 function normalizeBaseUrl(value: string) {
-  return (value.trim() || "http://192.168.4.1").replace(/\/$/, "");
+  const address = value.trim() || DEFAULT_WIFI_ORIGIN;
+  return (/^\d+(?:\.\d+){3}(?::\d+)?\/?$/.test(address) ? `http://${address}` : address).replace(/\/$/, "");
 }
 
 function formatMillivolts(value: number | null | undefined) {

@@ -23,7 +23,10 @@ function findNode(node, match) {
   return match(node) ? node : findNode(node.props.children, match);
 }
 
-function mountDashboard({ native = true, bleConnected = false, storage = new Map(), pathname = "/", search = "", systemSettings = false, requestError } = {}) {
+const status = { version: "test", setup_ap_enabled: true };
+const WIFI_AP = "http://192.168.4.1";
+
+function mountDashboard({ native = true, bleConnected = false, storage = new Map(), pathname = "/", search = "", systemSettings = false, rememberedWifiHost, requestError, requestPayload, interceptReply } = {}) {
   const calls = [];
   const settingsOpened = [];
   let connectBleCalls = 0;
@@ -71,13 +74,16 @@ function mountDashboard({ native = true, bleConnected = false, storage = new Map
       bleConnected: () => bleConnected,
       connectBle: () => { connectBleCalls++; },
       openConnectionSettings: systemSettings ? kind => settingsOpened.push(kind) : undefined,
+      getRememberedWifiHost: rememberedWifiHost === undefined ? undefined : () => rememberedWifiHost,
       request(id, method, path, body, host) {
         const call = { method, path, host };
         calls.push(call);
         const error = requestError?.(call);
-        const payload = path === "/api/settings/manifest" ? { protocol_version: 1, sections: [] } : {};
+        const payload = requestPayload?.(call) ?? (path === "/api/status" ? status
+          : path === "/api/settings/manifest" ? { protocol_version: 1, sections: [] } : {});
         const reply = error ? { ok: false, error } : { ok: true, body: payload };
-        queueMicrotask(() => window.__bmsNativeReply(id, JSON.stringify(reply)));
+        const send = () => window.__bmsNativeReply?.(id, JSON.stringify(reply));
+        if (!interceptReply?.(call, send)) queueMicrotask(send);
       },
     } : undefined,
   });
@@ -136,6 +142,14 @@ const bluetooth = "蓝牙";
 const statusCalls = dashboard => dashboard.calls.filter(call => call.path === "/api/status");
 const controls = tree => findNode(tree, node => node.type === DeviceControls).props;
 const connectionForm = tree => findNode(tree, node => node.props["aria-labelledby"] === "settings-connection-title").props.children[2];
+
+async function settle(dashboard) {
+  await setImmediate();
+  dashboard.render();
+  dashboard.poll();
+  await setImmediate();
+  dashboard.render();
+}
 
 test("a legacy APK page reuses a ready native GATT session and verifies its API", async () => {
   const storage = new Map();
@@ -204,24 +218,25 @@ test("an explicit BLE selection waits for the native session and retries an API 
   dashboard.unmount();
 
   let ready = false;
-  const reloaded = mountDashboard({ storage, requestError: call => call.path === "/api/status" && !ready ? "Not ready" : undefined });
+  const reloaded = mountDashboard({ storage, requestError: call => call.path === "/api/status" && call.host === "ble" && !ready ? "Not ready" : undefined });
+  const blePolls = () => statusCalls(reloaded).filter(call => call.host === "ble").length;
   assert.equal(controls(reloaded.firstRender).http, false);
   assert.equal(controls(reloaded.firstRender).connected, false);
-  assert.deepEqual(reloaded.calls, []);
+  assert.equal(blePolls(), 0);
   reloaded.setBleConnected(true);
   reloaded.poll();
-  await setImmediate();
+  await settle(reloaded);
   assertIndicator(reloaded.render(), bluetooth, true);
+  assertIndicator(reloaded.render(), "Wi-Fi", true);
   assert.equal(controls(reloaded.render()).connected, false);
-  assert.equal(statusCalls(reloaded).length, 1);
+  assert.equal(blePolls(), 1);
   ready = true;
   reloaded.poll();
-  assert.equal(statusCalls(reloaded).length, 1);
+  assert.equal(blePolls(), 1);
   reloaded.advance(5000);
-  reloaded.poll();
-  await setImmediate();
+  await settle(reloaded);
   assert.equal(controls(reloaded.render()).connected, true);
-  assert.deepEqual(statusCalls(reloaded).map(call => call.host), ["ble", "ble"]);
+  assert.equal(blePolls(), 2);
   assert.equal(reloaded.connectBleCalls, 0);
   reloaded.unmount();
 });
@@ -234,14 +249,15 @@ test("a cast deep link uses its HTTP endpoint without restoring the dashboard co
   dashboard.unmount();
   const saved = [...storage];
 
-  const cast = mountDashboard({ storage, bleConnected: true, pathname: "/cast", search: "?cast=1&host=http%3A%2F%2F192.168.10.23&lang=en" });
+  const cast = mountDashboard({ storage, bleConnected: true, pathname: "/cast", search: "?cast=1&host=192.168.10.23%3A8080&lang=en" });
   await setImmediate();
   const feature = findNode(cast.render(), node => node.type === WebCast);
   assert.equal(feature.props.zh, false);
-  assert.equal(feature.props.origin, "http://192.168.10.23");
+  assert.equal(feature.props.origin, "http://192.168.10.23:8080");
+  assert.equal(new URL(feature.props.appLink).searchParams.get("host"), "192.168.10.23:8080");
   assert.deepEqual(cast.calls, []);
   await feature.props.request("/api/cast/info");
-  assert.deepEqual(cast.calls, [{ method: "GET", path: "/api/cast/info", host: "http://192.168.10.23" }]);
+  assert.deepEqual(cast.calls, [{ method: "GET", path: "/api/cast/info", host: "http://192.168.10.23:8080" }]);
   assert.deepEqual([...storage], saved);
   cast.unmount();
 });
@@ -268,5 +284,157 @@ test("a browser without a native bridge still renders disconnected indicators", 
   const dashboard = mountDashboard({ native: false });
   assertIndicator(dashboard.render(), bluetooth, false);
   assertIndicator(dashboard.render(), "Wi-Fi", false);
+  dashboard.unmount();
+});
+
+
+test("remembered native LAN address lights both indicators without changing preferred BLE", async () => {
+  const dashboard = mountDashboard({ bleConnected: true, rememberedWifiHost: "192.168.10.23:8080" });
+  await settle(dashboard);
+  const tree = dashboard.render();
+  assertIndicator(tree, bluetooth, true);
+  assertIndicator(tree, "Wi-Fi", true);
+  assert.equal(controls(tree).http, false);
+  assert.equal(controls(tree).connected, true);
+  assert.deepEqual(statusCalls(dashboard).map(call => call.host), ["ble", "http://192.168.10.23:8080"]);
+  await controls(tree).request("/api/controls", { method: "POST" });
+  assert.equal(dashboard.calls.at(-1).host, "ble");
+  dashboard.unmount();
+});
+
+test("connected phone Wi-Fi needs a panel status response and reconnects without disturbing BLE", async () => {
+  let wifi = "foreign";
+  const dashboard = mountDashboard({
+    bleConnected: true,
+    requestPayload: call => call.path === "/api/status" && call.host === WIFI_AP && wifi === "foreign" ? { version: "router" } : undefined,
+    requestError: call => call.host === WIFI_AP && wifi === "offline" ? "unreachable" : undefined,
+  });
+  await settle(dashboard);
+  assertIndicator(dashboard.render(), "Wi-Fi", false);
+  wifi = "online";
+  dashboard.setVisible(false);
+  dashboard.setVisible(true);
+  await settle(dashboard);
+  assertIndicator(dashboard.render(), "Wi-Fi", true);
+  wifi = "offline";
+  dashboard.advance(5000);
+  await settle(dashboard);
+  assertIndicator(dashboard.render(), "Wi-Fi", false);
+  assertIndicator(dashboard.render(), bluetooth, true);
+  assert.equal(controls(dashboard.render()).connected, true);
+  wifi = "online";
+  dashboard.advance(9999);
+  await settle(dashboard);
+  assertIndicator(dashboard.render(), "Wi-Fi", false);
+  dashboard.advance(1);
+  await settle(dashboard);
+  assertIndicator(dashboard.render(), "Wi-Fi", true);
+  assert.equal(controls(dashboard.render()).http, false);
+  dashboard.unmount();
+});
+
+test("ready links can be selected directly and the LAN address survives a switch to BLE", async () => {
+  const storage = new Map();
+  const dashboard = mountDashboard({ storage, bleConnected: true, systemSettings: true, rememberedWifiHost: "192.168.10.23" });
+  await settle(dashboard);
+  connectionForm(dashboard.render()).props.onSubmit({ preventDefault() {} });
+  await settle(dashboard);
+  let tree = dashboard.render();
+  assert.equal(controls(tree).http, true);
+  dashboard.setBleConnected(false);
+  await settle(dashboard);
+  assertIndicator(dashboard.render(), bluetooth, false);
+  assertIndicator(dashboard.render(), "Wi-Fi", true);
+  assert.equal(controls(dashboard.render()).http, true);
+  assert.equal(controls(dashboard.render()).connected, true);
+  dashboard.setBleConnected(true);
+  await settle(dashboard);
+  findNode(connectionForm(dashboard.render()), node => node.type === "button" && node.props.type === "button").props.onClick();
+  await settle(dashboard);
+  tree = dashboard.render();
+  assert.equal(controls(tree).http, false);
+  assert.equal(dashboard.connectBleCalls, 0);
+  assert.deepEqual(dashboard.settingsOpened, []);
+  dashboard.unmount();
+
+  const reloaded = mountDashboard({ storage, bleConnected: true, rememberedWifiHost: "192.168.10.99" });
+  await settle(reloaded);
+  assert.equal(controls(reloaded.render()).http, false);
+  assertIndicator(reloaded.render(), "Wi-Fi", true);
+  assert.deepEqual(statusCalls(reloaded).map(call => call.host), ["ble", "http://192.168.10.23"]);
+  reloaded.unmount();
+});
+
+test("an old pending Wi-Fi probe cannot clear a newly selected address", async () => {
+  let oldReply;
+  const dashboard = mountDashboard({ bleConnected: true,
+    requestError: call => call.host === WIFI_AP ? "unreachable" : undefined,
+    interceptReply(call, send) {
+      if (call.host !== WIFI_AP) return false;
+      oldReply = send;
+      return true;
+    },
+  });
+  await settle(dashboard);
+  assert.ok(oldReply);
+  findNode(connectionForm(dashboard.render()), node => node.type === "input").props.onChange({ target: { value: "http://192.168.10.23" } });
+  connectionForm(dashboard.render()).props.onSubmit({ preventDefault() {} });
+  await settle(dashboard);
+  oldReply();
+  await settle(dashboard);
+  assertIndicator(dashboard.render(), "Wi-Fi", true);
+  assertIndicator(dashboard.render(), bluetooth, true);
+  assert.equal(controls(dashboard.render()).http, true);
+  assert.equal(controls(dashboard.render()).connected, true);
+  dashboard.unmount();
+});
+
+test("cast without a deep-link host uses the remembered Wi-Fi address even when BLE is preferred", async () => {
+  const dashboard = mountDashboard({ bleConnected: true, rememberedWifiHost: "192.168.10.23", pathname: "/cast" });
+  const feature = findNode(dashboard.render(), node => node.type === WebCast);
+  assert.equal(feature.props.origin, "http://192.168.10.23");
+  assert.equal(new URL(feature.props.appLink).searchParams.get("host"), "192.168.10.23");
+  await feature.props.request("/api/cast/info");
+  assert.deepEqual(dashboard.calls, [{ method: "GET", path: "/api/cast/info", host: "http://192.168.10.23" }]);
+  dashboard.unmount();
+});
+
+
+test("preferred Wi-Fi waits for the panel after a disconnect even when BLE is available", async () => {
+  const lan = "http://192.168.10.23";
+  const storage = new Map([["bms-native-panel-transport", JSON.stringify({ transport: "http", address: lan })]]);
+  let wifi = true;
+  const dashboard = mountDashboard({ storage, bleConnected: true, requestError: call => call.host === lan && !wifi ? "unreachable" : undefined });
+  await settle(dashboard);
+  assert.equal(controls(dashboard.render()).connected, true);
+  wifi = false;
+  dashboard.setVisible(false);
+  dashboard.setVisible(true);
+  await settle(dashboard);
+  let tree = dashboard.render();
+  assertIndicator(tree, bluetooth, true);
+  assertIndicator(tree, "Wi-Fi", false);
+  assert.equal(controls(tree).http, true);
+  assert.equal(controls(tree).connected, false);
+  wifi = true;
+  dashboard.advance(10000);
+  await settle(dashboard);
+  tree = dashboard.render();
+  assertIndicator(tree, "Wi-Fi", true);
+  assert.equal(controls(tree).http, true);
+  assert.equal(controls(tree).connected, true);
+  assert.ok(dashboard.calls.every(call => call.host === lan));
+  dashboard.unmount();
+});
+
+
+test("a blank address from 0.4.9 reuses the native Wi-Fi address", async () => {
+  const lan = "http://192.168.10.23";
+  const storage = new Map([["bms-native-panel-transport", JSON.stringify({ transport: "http", address: "" })]]);
+  const dashboard = mountDashboard({ storage, rememberedWifiHost: "192.168.10.23" });
+  await settle(dashboard);
+  assertIndicator(dashboard.render(), "Wi-Fi", true);
+  assert.equal(controls(dashboard.render()).http, true);
+  assert.ok(dashboard.calls.length > 0 && dashboard.calls.every(call => call.host === lan));
   dashboard.unmount();
 });

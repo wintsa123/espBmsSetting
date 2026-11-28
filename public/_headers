@@ -18,6 +18,8 @@
   Cache-Control: no-store
 /apk/latest.json
   Cache-Control: no-store
+/apk/*
+  Cache-Control: no-store
 /firmware/firmware.json
   Cache-Control: no-store
 /assets/*

@@ -167,7 +167,7 @@ export default function WebCast({ zh, origin, request, appLink }: {
           {reducedSizes && <option value="reduced">{zh ? "流畅" : "Smooth"} · {reducedSizes}</option>}
         </select>
       </label>
-      <p className="card-sub" id="cast-resolution-help">{zh ? "画面随手机横竖屏切换。自动优先使用面板支持的流畅分辨率。" : "The picture follows your phone orientation. Auto prefers the panel’s smooth resolution when available."}</p>
+      <p className="card-sub" id="cast-resolution-help">{zh ? "自动优先使用面板支持的流畅分辨率。" : "Auto prefers the panel’s smooth resolution when available."}</p>
       <label className="field"><span>{zh ? "帧率" : "Frame rate"}</span>
         <select value={fps} onChange={event => updateSettings({ fps: Number(event.target.value) })}
           disabled={state !== "idle"} aria-describedby="cast-fps-help">

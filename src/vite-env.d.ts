@@ -64,6 +64,7 @@ interface Window {
     getCastState?: () => string;
     getAppUpdateState?: () => string;
     openConnectionSettings?: (kind: "http" | "ble") => void;
+    getRememberedWifiHost?: () => string;
     openCompanion?: (page: string, language: string) => void;
     openCompanionThemed?: (page: string, language: string, dark: boolean, colorsJson: string) => void;
   };
