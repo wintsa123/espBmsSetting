@@ -46,6 +46,7 @@ interface Window {
   BmsNative?: {
     getAppInfo?: () => string;
     setSystemBars?: (color: string, light: boolean) => void;
+    exportDiagnosticLogs?: (contextJson: string, language: string) => void;
     getWebUpdateState?: () => string;
     checkWebUpdate?: () => void;
     checkWebUpdateFrom?: (source: "cf" | "github") => void;
@@ -57,6 +58,8 @@ interface Window {
     bleConnected: () => boolean;
     getBleState?: () => string;
     startCast?: (host: string) => void;
+    startCastConfigured?: (host: string, settingsJson: string) => void;
+    getCastCapabilities?: (host: string, requestId: string) => void;
     stopCast?: () => void;
     getCastState?: () => string;
     getAppUpdateState?: () => string;

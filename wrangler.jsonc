@@ -7,6 +7,7 @@
     "html_handling": "auto-trailing-slash",
     "run_worker_first": [
       "/_AMapService/*",
+      "/_NavigationTiles/*",
       "/web/*/index.html"
     ],
     "binding": "ASSETS"

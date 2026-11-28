@@ -1098,6 +1098,13 @@ export default function App() {
           </form>
         </section>
         {!native && <section className="card stack" id="language"><h2 className="card-title">{zh ? "网页语言" : "Page language"}</h2><Dropdown label={zh ? "网页语言" : "Page language"} value={language} options={[{ value: "zh", label: "中文" }, { value: "en", label: "English" }]} onChange={value => setWebLanguage(value === "en" ? "en" : "zh")} /></section>}
+        {native?.exportDiagnosticLogs && <section className="card stack settings-detail" aria-labelledby="settings-diagnostics-title">
+          <div className="card-head"><DashboardIcon name="download" size={20} /><h2 className="card-title" id="settings-diagnostics-title">{zh ? "诊断日志" : "Diagnostic logs"}</h2></div>
+          <p className="card-sub">{zh ? "导出 App 日志、版本和面板连接状态。" : "Export app logs, versions, and panel connection status."}</p>
+          <button type="button" className="btn tonal" onClick={() => native.exportDiagnosticLogs?.(JSON.stringify({
+            web: __WEB_VERSION__, firmware: status.version, transport, connected, hotspot: status.setup_ap_enabled,
+          }), language)}>{zh ? "导出日志" : "Export logs"}</button>
+        </section>}
         <section className="card stack settings-detail update-card" aria-labelledby="settings-update-title">
           <div className="card-head"><span className="muted"><DashboardIcon name="download" size={20} /></span><h2 className="card-title" id="settings-update-title">{language === "zh" ? "更新" : "Updates"}</h2></div>
         <ClientUpdateCards language={language} appInfo={appInfo} />
