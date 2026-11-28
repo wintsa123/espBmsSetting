@@ -11,8 +11,8 @@ export function jpegPacket(sequence: number, rotation: number, jpeg: ArrayBuffer
   return new Blob([header.buffer, jpeg]);
 }
 
-export function startPanelStream({ origin, request, signal, landscape, draw, interval, onActive, onEnd }: {
-  origin: string; request: DeviceRequest; signal: AbortSignal; landscape: boolean; interval: number;
+export function startPanelStream({ origin, request, signal, landscape, draw, interval, highQuality = false, onActive, onEnd }: {
+  origin: string; request: DeviceRequest; signal: AbortSignal; landscape: boolean; interval: number; highQuality?: boolean;
   draw: (canvas: CanvasRenderingContext2D) => boolean; onActive: () => void; onEnd: (error?: unknown) => void;
 }) {
   const abort = new AbortController();
@@ -37,7 +37,9 @@ export function startPanelStream({ origin, request, signal, landscape, draw, int
 
   void (async () => {
     startup.throwIfAborted();
-    const info = await request("/api/cast/info", { signal: startup }) as { protocol_version?: number; max_frame_bytes?: number; active?: boolean; orientations?: Orientation[] };
+    const info = await request("/api/cast/info", { signal: startup }) as {
+      protocol_version?: number; max_frame_bytes?: number; active?: boolean; orientations?: Orientation[]; jpeg_quality?: number;
+    };
     startup.throwIfAborted();
     const orientation = Array.isArray(info.orientations) && info.orientations.find(item => item?.rotation === (landscape ? 1 : 0));
     if (info.protocol_version !== 4 || !orientation ||
@@ -45,6 +47,13 @@ export function startPanelStream({ origin, request, signal, landscape, draw, int
         !Number.isInteger(info.max_frame_bytes) || info.max_frame_bytes! <= 0) throw new Error("cast-protocol");
     if (info.active) throw new Error("cast-busy");
     const maxBytes = Math.min(262144, info.max_frame_bytes!);
+    const advertisedQuality = info.jpeg_quality;
+    const baselineQuality = advertisedQuality && Number.isInteger(advertisedQuality) && advertisedQuality > 0 && advertisedQuality <= 100
+      ? advertisedQuality : 80;
+    const preferredQuality = Math.min(90, baselineQuality + 10);
+    const qualities = highQuality
+      ? [...new Set([preferredQuality, Math.min(baselineQuality, preferredQuality), Math.min(70, baselineQuality), Math.min(55, baselineQuality)])]
+      : [80];
     const canvas = document.createElement("canvas");
     canvas.width = orientation.width;
     canvas.height = orientation.height;
@@ -71,7 +80,12 @@ export function startPanelStream({ origin, request, signal, landscape, draw, int
           return;
         }
         failAfter(4000, "cast-timeout");
-        const image = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/jpeg", 0.8));
+        let image: Blob | null = null;
+        for (const quality of qualities) {
+          image = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/jpeg", quality / 100));
+          if (ended) return;
+          if (image && image.size <= maxBytes) break;
+        }
         if (!image || image.size > maxBytes) throw new Error("cast-encode");
         const jpeg = await image.arrayBuffer();
         if (ended) return;

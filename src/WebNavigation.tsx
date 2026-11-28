@@ -5,28 +5,41 @@ import { destinationCoordinates, planRide, rideProgress, searchPlaces, toGcj, ty
 
 type Progress = ReturnType<typeof rideProgress>;
 type Guidance = { route: Route; fix: Fix; progress: Progress };
+const panelColors = { background: "#101820", text: "#dce8ed", instruction: "#8ce9d7", route: "#46d7c2", position: "#fff" };
+
+function guidanceColors() {
+  const style = getComputedStyle(document.documentElement);
+  const color = (token: string, fallback: string) => style.getPropertyValue(`--md-sys-color-${token}`).trim() || fallback;
+  return {
+    background: color("surface-container", panelColors.background),
+    text: color("on-surface-variant", panelColors.text),
+    instruction: color("on-surface", panelColors.instruction),
+    route: color("primary", panelColors.route),
+    position: color("on-surface", panelColors.position),
+  };
+}
 
 function formatDistance(meters: number) {
   return meters >= 1000 ? `${(meters / 1000).toFixed(1)} km` : `${Math.round(meters)} m`;
 }
 
-function drawGuidance(context: CanvasRenderingContext2D, guidance: Guidance | undefined, status: string, zh: boolean) {
+function drawGuidance(context: CanvasRenderingContext2D, guidance: Guidance | undefined, status: string, zh: boolean, colors = panelColors) {
   const { width, height } = context.canvas;
-  context.fillStyle = "#101820";
+  context.fillStyle = colors.background;
   context.fillRect(0, 0, width, height);
-  context.fillStyle = "#dce8ed";
+  context.fillStyle = colors.text;
   context.font = `600 ${Math.round(width / 21)}px sans-serif`;
   if (!guidance) {
     context.fillText(status, 16, height / 2, width - 32);
     return;
   }
   const { route, fix, progress } = guidance;
-  context.fillStyle = "#8ce9d7";
+  context.fillStyle = colors.instruction;
   context.fillText(status || progress.step || (zh ? "沿路线骑行" : "Follow the route"), 16, 37, width - 32);
   context.font = `700 ${Math.round(width / 13)}px sans-serif`;
   if (!status) context.fillText(formatDistance(progress.turn), 16, 76);
   context.font = `500 ${Math.round(width / 28)}px sans-serif`;
-  context.fillStyle = "#dce8ed";
+  context.fillStyle = colors.text;
   context.textAlign = "right";
   context.fillText(`${zh ? "剩余" : "Left"} ${formatDistance(progress.remaining)}`, width - 16, 76);
   context.textAlign = "left";
@@ -47,14 +60,14 @@ function drawGuidance(context: CanvasRenderingContext2D, guidance: Guidance | un
   const y = (height + 94) / 2 + (minY + maxY) * zoom / 2;
   context.beginPath();
   points.forEach(([lon, lat], index) => context[index ? "lineTo" : "moveTo"](x + (lon - fix.point[0]) * scale * zoom, y - (lat - fix.point[1]) * zoom));
-  context.strokeStyle = "#46d7c2";
+  context.strokeStyle = colors.route;
   context.lineWidth = 6;
   context.lineJoin = "round";
   context.lineCap = "round";
   context.stroke();
   context.beginPath();
   context.arc(x, y, 6, 0, 2 * Math.PI);
-  context.fillStyle = "#fff";
+  context.fillStyle = colors.position;
   context.fill();
 }
 
@@ -100,7 +113,12 @@ export default function WebNavigation({ zh, origin, request }: { zh: boolean; or
 
   useEffect(() => {
     const context = preview.current?.getContext("2d");
-    if (context) drawGuidance(context, guidance, status, zh);
+    if (!context) return;
+    const paint = () => drawGuidance(context, guidance, status, zh, guidanceColors());
+    paint();
+    const themeChanges = new MutationObserver(paint);
+    themeChanges.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => themeChanges.disconnect();
   }, [guidance, status, zh]);
 
   function selectPlace(place: Place) {
@@ -210,7 +228,7 @@ export default function WebNavigation({ zh, origin, request }: { zh: boolean; or
     });
   }
 
-  return <div className="stack web-feature">
+  return <section className="card stack web-feature">
     {!running && <p className="card-sub">{zh ? "高德规划需要互联网。规划完成后，可连接面板热点显示导航。" : "Route planning needs internet access. After planning, join the panel hotspot to show navigation on the display."}</p>}
     <form className="stack" onSubmit={event => { event.preventDefault(); start(); }}>
       <div className="nav-destination" data-dropdown-open={suggestionsOpen && !!places.length}>
@@ -258,5 +276,5 @@ export default function WebNavigation({ zh, origin, request }: { zh: boolean; or
         : <button type="button" className="btn tonal" onClick={() => stopPanel()}>{zh ? "停止面板显示" : "Stop panel display"}</button>}
     </div>}
     <p className="card-sub" role="status" hidden={panel === "idle" && !panelMessage}>{panel === "starting" ? (zh ? "正在连接面板…" : "Connecting to the panel…") : panel === "active" ? (zh ? "导航已显示在面板上" : "Navigation is shown on the panel") : panelMessage}</p>
-  </div>;
+  </section>;
 }

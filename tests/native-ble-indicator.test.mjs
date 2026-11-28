@@ -41,8 +41,8 @@ function mountDashboard({ native = true, bleConnected = false } = {}) {
       }];
     },
   };
-  const window = {
-    location: { pathname: "/", search: "" },
+  const window = Object.assign(new EventTarget(), {
+    location: { pathname: "/", search: "", hash: "" },
     setInterval(callback, delay) {
       intervals.set(callback, delay);
       return callback;
@@ -58,7 +58,7 @@ function mountDashboard({ native = true, bleConnected = false } = {}) {
         queueMicrotask(() => window.__bmsNativeReply(id, JSON.stringify({ ok: true, body: payload })));
       },
     } : undefined,
-  };
+  });
   const modules = {
     react: hooks,
     "react/jsx-runtime": jsxRuntime,

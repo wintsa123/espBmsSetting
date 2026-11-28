@@ -62,6 +62,7 @@ interface Window {
     getAppUpdateState?: () => string;
     openConnectionSettings?: (kind: "http" | "ble") => void;
     openCompanion?: (page: string, language: string) => void;
+    openCompanionThemed?: (page: string, language: string, dark: boolean, colorsJson: string) => void;
   };
   bmsConnectionSettingsClosed?: () => void;
   __bmsNativeReply?: (id: string, payload: string) => void;

@@ -61,7 +61,7 @@ export default function WebCast({ zh, origin, request, appLink }: {
       video.srcObject = media;
       await video.play();
       if (controller.signal.aborted) return;
-      startPanelStream({ origin, request, signal: controller.signal, interval: 80, landscape: video.videoWidth >= video.videoHeight,
+      startPanelStream({ origin, request, signal: controller.signal, interval: 80, highQuality: true, landscape: video.videoWidth >= video.videoHeight,
         draw(context) {
           const { width, height } = context.canvas;
           if (video.readyState < 2 || !video.videoWidth) return false;
@@ -80,7 +80,7 @@ export default function WebCast({ zh, origin, request, appLink }: {
     }
   }
 
-  return <div className="stack web-feature">
+  return <section className="card stack web-feature">
     <p className="card-sub">{nativeCast ? (zh ? "连接面板热点后，开始投屏并授予屏幕录制权限，再切换到需要共享的应用。" : "Join the panel hotspot, allow screen capture, then switch to the app you want to share.") : (zh ? "连接面板热点后，选择要共享的屏幕、窗口或浏览器标签页。" : "Join the panel hotspot and choose a screen, window, or browser tab to share.")}</p>
     {!supported && <p className="empty" role="status">{zh ? "当前浏览器没有屏幕共享功能。可使用桌面版 Chrome 或 Edge 的 HTTPS 页面，或打开 Android App 投屏。" : "Screen sharing is unavailable here. Use desktop Chrome or Edge over HTTPS, or cast with the Android app."}</p>}
     <video ref={preview} muted playsInline hidden={nativeCast || state !== "active"} />
@@ -89,5 +89,5 @@ export default function WebCast({ zh, origin, request, appLink }: {
     <p className="card-sub" role="status" hidden={state === "idle" && !message}>{state === "starting" ? (zh ? "等待屏幕授权和面板连接…" : "Waiting for screen permission and the panel…") : state === "active" ? (zh ? "正在向面板投屏" : "Casting to the panel") : message}</p>
     {!native && state === "idle" && <a className="btn tonal web-feature-app" href={appLink}>{zh ? "打开 Android 投屏" : "Open Android casting"}</a>}
     {!supported && <a className="web-feature-app" href="/apk/两轮智控.apk" download>{zh ? "下载 Android App" : "Download the Android app"}</a>}
-  </div>;
+  </section>;
 }

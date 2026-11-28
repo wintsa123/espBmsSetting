@@ -2,7 +2,7 @@ import Dropdown from "./Dropdown";
 import WebCast from "./WebCast";
 import WebNavigation from "./WebNavigation";
 import { DeviceControls, type Control } from "./DeviceControls";
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { dashboardIcon, socBar } from "./vendor/dashboard-parts";
 import { bindDashboardMotion, updateDashboardMotion } from "./vendor/dashboard-motion";
 import { bindDashboardPages } from "./vendor/dashboard-swipe";
@@ -24,6 +24,28 @@ const CONTROL_TX_UUID = "4f91e100-23b2-4ee7-9f9a-86d1093f0a02";
 const CONTROL_RX_UUID = "4f91e100-23b2-4ee7-9f9a-86d1093f0a03";
 
 type Language = "zh" | "en";
+type WebFeature = "cast" | "navigation";
+
+const companionThemeColors = [
+  "surface", "surface-container", "surface-container-high", "on-surface", "on-surface-variant",
+  "primary", "on-primary", "primary-container", "on-primary-container", "outline", "outline-variant",
+  "secondary-container", "on-secondary-container",
+];
+
+function featureFromLocation(): WebFeature | null {
+  const { hash, pathname, search } = window.location;
+  if (hash === "#navigation") return "navigation";
+  if (hash === "#cast" || /^\/cast\/?$/.test(pathname) || new URLSearchParams(search).get("cast") === "1") return "cast";
+  return null;
+}
+
+function companionTheme() {
+  const root = document.documentElement;
+  const styles = getComputedStyle(root);
+  const colors = Object.fromEntries(companionThemeColors.map(token => [token, styles.getPropertyValue(`--md-sys-color-${token}`).trim()]));
+  for (const token of ["bg-page", "bg-surface", "bg-inset"]) colors[token] = styles.getPropertyValue(`--${token}`).trim();
+  return { dark: root.dataset.theme === "dark", colors: JSON.stringify(colors) };
+}
 type Transport = "http" | "ble";
 type Tab = "overview" | "rides" | "device";
 type DeviceSheet = "history" | "bms" | "controller";
@@ -320,21 +342,65 @@ const decoder = new TextDecoder();
 
 export default function App() {
   const native = window.BmsNative;
-  const castLanding = window.location.pathname === "/cast" || new URLSearchParams(window.location.search).get("cast") === "1";
-  const [webFeature, setWebFeature] = useState<"cast" | "navigation" | null>(castLanding ? "cast" : null);
-  const [deviceLanguage, setLanguage] = useState<Language>(castLanding && new URLSearchParams(window.location.search).get("lang") === "en" ? "en" : "zh");
+  const [webFeature, setWebFeature] = useState(featureFromLocation);
+  const [deviceLanguage, setLanguage] = useState<Language>(() => featureFromLocation() && new URLSearchParams(window.location.search).get("lang") === "en" ? "en" : "zh");
+  const featureHeading = useRef<HTMLHeadingElement>(null);
+  const featureTrigger = useRef<HTMLElement | null>(null);
   const [webLanguage, setWebLanguage] = useState<Language>();
   const language = webLanguage ?? deviceLanguage;
   const zh = language === "zh";
-  const castParams = new URLSearchParams(castLanding ? window.location.search : "v=1");
+  const castParams = new URLSearchParams(webFeature === "cast" && window.location.search ? window.location.search : "v=1");
   castParams.set("host", "192.168.4.1");
   castParams.set("lang", language);
-  const openCast = () => setWebFeature("cast");
-  const openCompanion = (page: "music" | "navigation" | "settings") => {
-    if (native?.openCompanion) native.openCompanion(page, language);
-    else if (page !== "music") setWebFeature("navigation");
-    else setMessage(zh ? "请使用新版 Android App 打开音乐与导航" : "Open music and navigation in the updated Android app");
+  const openFeature = (page: WebFeature) => {
+    featureTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    window.history.pushState({ ...window.history.state, dashboardFeature: page }, "", `#${page}`);
+    setWebFeature(page);
   };
+  const openCast = () => openFeature("cast");
+  const openCompanion = (page: "music" | "navigation" | "settings") => {
+    if (typeof native?.openCompanionThemed === "function") {
+      const theme = companionTheme();
+      native.openCompanionThemed(page, language, theme.dark, theme.colors);
+    } else if (typeof native?.openCompanion === "function") {
+      native.openCompanion(page, language);
+    } else if (page === "navigation") {
+      openFeature("navigation");
+    } else {
+      setMessage(zh ? "请使用新版 Android App 打开此功能" : "Open this feature in the updated Android app");
+    }
+  };
+  const closeFeature = () => {
+    if (window.history.state?.dashboardFeature === webFeature) {
+      window.history.back();
+    } else {
+      const url = new URL(window.location.href);
+      if (url.hash === "#cast" || url.hash === "#navigation") url.hash = "";
+      if (webFeature === "cast") {
+        if (/^\/cast\/?$/.test(url.pathname)) url.pathname = "/";
+        if (url.searchParams.get("cast") === "1") {
+          for (const key of ["cast", "host", "lang", "v", "key"]) url.searchParams.delete(key);
+        }
+      }
+      window.history.replaceState(window.history.state, "", url);
+      setWebFeature(featureFromLocation());
+    }
+  };
+
+  useEffect(() => {
+    const syncFeature = () => setWebFeature(featureFromLocation());
+    window.addEventListener("popstate", syncFeature);
+    window.addEventListener("hashchange", syncFeature);
+    return () => {
+      window.removeEventListener("popstate", syncFeature);
+      window.removeEventListener("hashchange", syncFeature);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (webFeature) featureHeading.current?.focus({ preventScroll: true });
+    else if (featureTrigger.current?.isConnected) featureTrigger.current.focus({ preventScroll: true });
+  }, [webFeature]);
   const [transport, setTransport] = useState<Transport>("http");
   const [tab, setTab] = useState<Tab>("overview");
   const [homeEditing, setHomeEditing] = useState(false);
@@ -355,7 +421,7 @@ export default function App() {
         versionCode: typeof info?.versionCode === "number" ? info.versionCode : undefined };
     } catch { return {}; }
   });
-  const [deviceAddress, setDeviceAddress] = useState(castLanding ? new URLSearchParams(window.location.search).get("host") || "" : "");
+  const [deviceAddress, setDeviceAddress] = useState(() => featureFromLocation() === "cast" ? new URLSearchParams(window.location.search).get("host") || "" : "");
   const baseUrl = normalizeBaseUrl(deviceAddress);
   const [status, setStatus] = useState<Status>({});
   const hotspotStatusRevision = useRef(0);
@@ -937,10 +1003,13 @@ export default function App() {
   const battery = formatMillivolts(status.pack_voltage_mv ?? status.local_battery_mv);
 
   const soc = typeof status.soc_percent === "number" && Number.isFinite(status.soc_percent) ? Math.max(0, Math.min(100, status.soc_percent)) : null;
+  const navigationTitle = zh ? "实时导航" : "Navigation";
+  const musicTitle = zh ? "音乐与歌词" : "Music & lyrics";
+  const featureTitle = webFeature === "cast" ? t("cast") : navigationTitle;
 
   return (
     <div className={`stage ${native ? "native-app" : "web-preview"}`}>
-    <div className={`phone has-tabveil${homeEditing ? " home-editing" : ""}`} id="phone" ref={phoneRef}>
+    <div className={`phone has-tabveil${homeEditing ? " home-editing" : ""}${webFeature ? " feature-open" : ""}`} id="phone" ref={phoneRef}>
       {!native && <>
         <div className="preview-statusbar" aria-label={language === "zh" ? "手机预览状态栏" : "Phone preview status bar"}>
           <span className="tnum">{clock.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false })}</span>
@@ -949,7 +1018,7 @@ export default function App() {
         <div className="preview-camera" aria-hidden="true" />
         <div className="preview-home-indicator" aria-hidden="true" />
       </>}
-      <header className="topbar" id="topbar">
+      <header className="topbar" id="topbar" inert={!!webFeature}>
         <div className="topbar-controls">
           <span className="app-title">两轮智控</span>
           <span className="spacer" />
@@ -962,7 +1031,7 @@ export default function App() {
         <div className="topbar-page-title" role="heading" aria-level={1} aria-hidden="true">{tab === "rides" ? (language === "zh" ? "功能" : "Features") : tab === "device" ? (language === "zh" ? "设置" : "Settings") : (language === "zh" ? "爱车" : "Vehicle")}</div>
       </header>
       <div className="loadbar" id="loadbar" aria-hidden="true" />
-      <div className="scroll" id="scroll">
+      <div className="scroll" id="scroll" inert={!!webFeature}>
       <section className={tab === "overview" ? "panel page active" : "panel page"}>
         <HomeDashboard language={language} active={tab === "overview"} editing={homeEditing} onEditingChange={setHomeEditing} cards={[
           { id: "vehicle", title: language === "zh" ? "爱车状态" : "Vehicle status", width: 4, height: 3, initial: true, content: <article className="card hero-card">
@@ -994,22 +1063,19 @@ export default function App() {
           { id: "history", title: language === "zh" ? "行驶历史" : "Ride history", content: <button className="card home-shortcut quiet" onClick={() => setDeviceSheet("history")}><DashboardIcon name="route" /><strong>{language === "zh" ? "行驶历史" : "Ride history"}</strong></button> },
           { id: "settings-update-title", title: language === "zh" ? "更新管理" : "Updates", content: <button className="card home-shortcut quiet" onClick={() => openSetting("settings-update-title")}><DashboardIcon name="gear" /><strong>{language === "zh" ? "更新管理" : "Updates"}</strong></button> },
 
-          { id: "companion-music", title: language === "zh" ? "音乐与歌词" : "Music & lyrics", content: <button className="card home-shortcut quiet" onClick={() => openCompanion("music")}><span aria-hidden="true" className="companion-symbol">♪</span><strong>{language === "zh" ? "音乐与歌词" : "Music & lyrics"}</strong><small>{language === "zh" ? "手机同步到设备" : "Sync to display"}</small></button> },
-          { id: "companion-navigation", title: language === "zh" ? "实时导航" : "Navigation", content: <button className="card home-shortcut quiet" onClick={() => openCompanion("navigation")}><DashboardIcon name="route" /><strong>{language === "zh" ? "实时导航" : "Navigation"}</strong><small>{zh ? (native ? "本地导航 · 天地图" : "骑行路线与转向提示") : (native ? "Local guidance · Tianditu" : "Cycling route and guidance")}</small></button> },
+          ...(native ? [{ id: "companion-music", title: musicTitle, content: <button className="card home-shortcut quiet" onClick={() => openCompanion("music")}><span aria-hidden="true" className="companion-symbol">♪</span><strong>{musicTitle}</strong><small>{zh ? "手机同步到设备" : "Sync to display"}</small></button> }] : []),
+          { id: "companion-navigation", title: navigationTitle, content: <button className="card home-shortcut quiet" onClick={() => openCompanion("navigation")}><DashboardIcon name="route" /><strong>{navigationTitle}</strong><small>{zh ? (native ? "本地导航 · 天地图" : "骑行路线与转向提示") : (native ? "Local guidance · Tianditu" : "Cycling route and guidance")}</small></button> },
           { id: "cast", title: t("cast"), initial: true, content: <button className="card home-shortcut quiet" onClick={openCast}><DashboardIcon name="gauge" /><strong>{t("cast")}</strong></button> },
         ]} />
       </section>
 
       <section className={tab === "rides" ? "panel page active" : "panel page"} aria-label={language === "zh" ? "功能" : "Features"}>
-        <article className="card companion-card">
-          <div className="card-head"><DashboardIcon name="route" /><h2 className="card-title">{zh ? "投屏与骑行导航" : "Casting and cycling navigation"}</h2></div>
-          <div className="companion-actions">
-            <button className="btn tonal" onClick={openCast}>{t("cast")}</button>
-            <button className="btn tonal" onClick={() => openCompanion("navigation")}>{zh ? "骑行导航" : "Cycling navigation"}</button>
-            {native && <button className="btn tonal" onClick={() => openCompanion("music")}>{zh ? "音乐与歌词" : "Music & lyrics"}</button>}
-            {native && <button className="btn tonal" onClick={() => openCompanion("settings")}>{zh ? "同步与地图设置" : "Sync & map settings"}</button>}
-          </div>
-        </article>
+        <div className="feature-shortcuts">
+          <FeatureShortcut icon={<DashboardIcon name="gauge" />} label={t("cast")} onClick={openCast} />
+          <FeatureShortcut icon={<DashboardIcon name="route" />} label={navigationTitle} onClick={() => openCompanion("navigation")} />
+          {native && <FeatureShortcut icon={<span aria-hidden="true" className="companion-symbol">♪</span>} label={musicTitle} onClick={() => openCompanion("music")} />}
+          {native && <FeatureShortcut icon={<DashboardIcon name="gear" />} label={zh ? "同步与地图设置" : "Sync & map settings"} onClick={() => openCompanion("settings")} />}
+        </div>
         <DeviceControls key={`${transport}:${baseUrl}`} language={language} connected={connected} request={api} onBusy={setBusy} onCatalog={setRemoteCards} focusId={tab === "rides" ? focusControl : ""} onNotify={setMessage} http={transport === "http"} status={status} onHotspotState={updateHotspotState} connectionTarget={connectionTarget} onConnectionClose={() => setConnectionTarget(null)} onConnectionSaved={refresh} />
       </section>
 
@@ -1062,7 +1128,7 @@ export default function App() {
 
       </div>
 
-      <nav className="tabbar" id="tabbar" aria-label="main">
+      <nav className="tabbar" id="tabbar" aria-label="main" inert={!!webFeature}>
         <span className="tab-ind" aria-hidden="true" />
         <TabButton active={tab === "overview"} label={language === "zh" ? "爱车" : "Vehicle"} icon="speed" tab="overview" onClick={() => setTab("overview")} />
         <TabButton active={tab === "rides"} label={language === "zh" ? "功能" : "Features"} icon="route" tab="rides" onClick={() => setTab("rides")} />
@@ -1075,14 +1141,32 @@ export default function App() {
         {deviceSheet === "controller" && <section className="card stack"><h2>{language === "zh" ? "控制器状态" : "Controller status"}</h2><div className="grid2"><Metric label={language === "zh" ? "连接" : "Connection"} value={status.controller_online == null ? "—" : t(status.controller_online ? "connected" : "disconnected")} /><Metric label={t("power")} value={status.controller_power_w == null ? "—" : `${status.controller_power_w} W`} /><Metric label={language === "zh" ? "转速" : "RPM"} value={status.controller_rpm == null ? "—" : `${status.controller_rpm} rpm`} /><Metric label={language === "zh" ? "控制器温度" : "Controller temperature"} value={status.controller_temp_c == null ? "—" : `${status.controller_temp_c} °C`} /><Metric label={language === "zh" ? "电机温度" : "Motor temperature"} value={status.motor_temp_c == null ? "—" : `${status.motor_temp_c} °C`} /></div><button className="btn tonal" onClick={() => openSetting("controller_type")}>{language === "zh" ? "控制器配置与绑定" : "Controller settings and binding"}</button></section>}
         </div>
       </DashboardSheet>
-      <DashboardSheet page open={webFeature !== null} title={webFeature === "cast" ? t("cast") : (zh ? "实时导航" : "Navigation")} closeLabel={zh ? "返回" : "Back"} onClose={() => setWebFeature(null)}>
-        {webFeature === "cast" && <WebCast zh={zh} origin={baseUrl} request={httpApi} appLink={`fuckingbms://cast/v1?${castParams}`} />}
-        {webFeature === "navigation" && <WebNavigation zh={zh} origin={baseUrl} request={httpApi} />}
-      </DashboardSheet>
+      {webFeature && <main className="feature-page" aria-labelledby="feature-title" onKeyDown={event => {
+        if (event.key !== "Escape" || event.defaultPrevented) return;
+        event.preventDefault();
+        closeFeature();
+      }}>
+        <header className="feature-page-header">
+          <button className="iconbtn" type="button" data-feature-back aria-label={zh ? "返回" : "Back"} onClick={closeFeature}><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="m14.5 6.5-5.5 5.5 5.5 5.5" /></svg></button>
+          <h1 id="feature-title" tabIndex={-1} ref={featureHeading}>{featureTitle}</h1>
+        </header>
+        <div className="feature-page-content">
+          {webFeature === "cast" && <WebCast zh={zh} origin={baseUrl} request={httpApi} appLink={`fuckingbms://cast/v1?${castParams}`} />}
+          {webFeature === "navigation" && <WebNavigation zh={zh} origin={baseUrl} request={httpApi} />}
+        </div>
+      </main>}
       {message && <div className="toast show" role="status">{message}</div>}
     </div>
     </div>
   );
+}
+
+function FeatureShortcut({ icon, label, onClick }: { icon: ReactNode; label: string; onClick: () => void }) {
+  return <button className="card home-shortcut feature-shortcut quiet" type="button" onClick={onClick}>
+    <span className="feature-icon" aria-hidden="true">{icon}</span>
+    <strong>{label}</strong>
+    <span className="feature-shortcut-arrow" aria-hidden="true">›</span>
+  </button>;
 }
 
 function SessionList({ sessions, language, t, available }: { sessions: RideSession[]; language: Language; t: (key: keyof typeof I18N.zh) => string; available: boolean }) {

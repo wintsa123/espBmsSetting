@@ -92,7 +92,8 @@ export function DeviceControls({ language, connected, request, onBusy, onCatalog
     if (!focusId) return;
     const timer = window.setTimeout(() => {
       const target = document.getElementById(`control-${focusId}`);
-      target?.closest("details")?.setAttribute("open", ""); target?.scrollIntoView({ block: "center", behavior: "smooth" }); target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: "center", behavior: "smooth" });
+      target?.focus({ preventScroll: true });
       const control = groups.flatMap(group => group.controls).find(item => item.id === focusId);
       if (control && (control.value !== undefined || control.binding || control.secret)) openEditor(control);
     }, 100);
@@ -216,21 +217,20 @@ export function DeviceControls({ language, connected, request, onBusy, onCatalog
     bluetooth: [[zh ? "名称" : "Name", "ESP32BMSGPS"]],
   };
   return <section className="stack device-controls" aria-label={zh ? "面板功能控制" : "Panel controls"}>
-    <div className="card-head"><h2 className="card-title">{zh ? "设备设置" : "Device settings"}</h2></div>
+    <h2 className="settings-section-title">{zh ? "车辆设置" : "Vehicle settings"}</h2>
     {hotspotNotice && <p className="empty" role="status">{hotspotNotice}</p>}
     {preview && <p className="control-preview">{zh ? "测试预览" : "Preview"}</p>}
     {!connected && !preview && <p className="empty">{zh ? "连接设备后读取设置项" : "Connect and load device settings"}</p>}
-    {groups.filter(group => preview || group.controls.length || (group.id === "gps" && status.gps_fix !== undefined)).map(group => <details className="card feature-group" key={group.id}>
-      <summary className="feature-heading"><span className="feature-icon" aria-hidden="true" dangerouslySetInnerHTML={{ __html: dashboardIcon(({hotspot:"wifi", bluetooth:"bt", bms:"battery", gps:"route", dashboard:"speed", controller:"gauge", system:"gear"} as Record<string,string>)[group.id], 20) }} /><span>{group[language]}</span><span className="feature-chevron" aria-hidden="true">⌄</span></summary>
+    {groups.filter(group => preview || group.controls.length || (group.id === "gps" && status.gps_fix !== undefined)).map(group => <section className="card feature-group" key={group.id} aria-labelledby={`feature-group-${group.id}`}>
+      <h3 className="feature-heading" id={`feature-group-${group.id}`}><span className="feature-icon" aria-hidden="true" dangerouslySetInnerHTML={{ __html: dashboardIcon(({hotspot:"wifi", bluetooth:"bt", bms:"battery", gps:"route", dashboard:"speed", controller:"gauge", system:"gear"} as Record<string,string>)[group.id], 20) }} /><span>{group[language]}</span></h3>
       <div className="feature-rows">
         {group.id === "gps" && <GpsStatus language={language} status={status} />}
         {info[group.id]?.map(([label, value]) => <div className="kv" key={label}><span className="k">{label}</span><span className="v">{String(value ?? "—")}</span></div>)}
         {group.controls.map(control => <button type="button" className="quiet feature-row" key={control.id} id={`control-${control.id}`} data-feature-focus={focusId === control.id} disabled={disabled || (!!control.binding && !http && !preview)} onClick={() => { if (control.value !== undefined || control.binding || control.secret) openEditor(control); else setConfirmation(control); }}>
           <span className={control.confirm ? "control-danger" : ""}>{controlTitle(control, language)}</span><span className="feature-value">{control.secret ? (zh ? "修改" : "Edit") : control.options ? control.options[control.value!]?.label[language] : control.binding ? (zh ? "扫描绑定" : "Scan & bind") : control.value === undefined ? (zh ? "执行" : "Run") : isUnsetTireControl(control) ? (zh ? "未设置" : "Not set") : styleChoices[control.id]?.find(choice => choice.value === control.value)?.[language] ?? control.value}</span>{(control.value !== undefined || control.binding || control.secret) && <span aria-hidden="true">›</span>}
         </button>)}
-
       </div>
-    </details>)}
+    </section>)}
     <DashboardSheet open={!!connectionTarget} title={connectionTarget === "bms" ? (zh ? "保护板连接设置" : "BMS connection settings") : (zh ? "控制器连接设置" : "Controller connection settings")} closeLabel={zh ? "取消" : "Cancel"} onClose={() => { if (!busy) onConnectionClose?.(); }}>
       {connectionTarget && <DeviceConnectionForm key={connectionTarget} target={connectionTarget} language={language} config={config} controls={groups.flatMap(group => group.controls)} connected={connected} http={http} busy={busy} request={request} perform={perform} onClose={() => onConnectionClose?.()} onNotify={onNotify} onSave={async (settings, mac) => {
         if (preview) {
