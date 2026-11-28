@@ -1,9 +1,9 @@
 {
-  "versionCode": 12,
-  "versionName": "0.4.8",
+  "versionCode": 13,
+  "versionName": "0.4.9",
   "url": "/apk/两轮智控.apk",
-  "size": 4214072,
+  "size": 4386104,
   "note": "新增热点投屏分辨率、帧率和目标码率设置，骑行导航免填 Key，支持音乐自动上屏和导出诊断日志。",
-  "publishedAt": "2026-11-28T20:56:12+08:00",
-  "sha256": "8c9a80ab88588aff0ee7104217316fdd2c99c5c391a0d9cd9658e7487f1f026e"
+  "publishedAt": "2026-11-29T03:05:57+08:00",
+  "sha256": "fabf47ab603c1ecd6fd26170df8f25c7313ec7b44f75d5b64aa01a1789da1423"
 }
