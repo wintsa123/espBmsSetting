@@ -374,6 +374,7 @@ export default function App() {
   const [historyAvailable, setHistoryAvailable] = useState(false);
   const [connections, setConnections] = useState<Record<Transport, boolean>>({ ble: false, http: false });
   const connected = connections[transport];
+  const [nativeBleConnected, setNativeBleConnected] = useState(false);
   const rideData = useRideData(sessions, connected, transport === "http", `${transport}:${baseUrl}`, api);
   const phoneRef = useRef<HTMLDivElement>(null);
   const [clock, setClock] = useState(() => new Date());
@@ -416,6 +417,20 @@ export default function App() {
     const timer = window.setTimeout(() => setMessage(""), 4000);
     return () => window.clearTimeout(timer);
   }, [message]);
+
+  useEffect(() => {
+    if (!native) return;
+    const updateNativeBleConnection = () => {
+      if (!document.hidden) setNativeBleConnected(native.bleConnected());
+    };
+    updateNativeBleConnection();
+    const timer = window.setInterval(updateNativeBleConnection, 1000);
+    document.addEventListener("visibilitychange", updateNativeBleConnection);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", updateNativeBleConnection);
+    };
+  }, [native]);
 
   useEffect(() => {
     const timer = window.setInterval(async () => {
@@ -953,8 +968,9 @@ export default function App() {
           { id: "vehicle", title: language === "zh" ? "爱车状态" : "Vehicle status", width: 4, height: 3, initial: true, content: <article className="card hero-card">
           <div className="hero-top" role="status">{(["ble", "http"] as const).map(link => {
             const label = link === "ble" ? (language === "zh" ? "蓝牙" : "Bluetooth") : "Wi-Fi";
-            const description = `${language === "zh" ? "手机与 ESP32" : "Phone to ESP32"} · ${label} · ${t(connections[link] ? "connected" : "disconnected")}`;
-            return <span key={link} className={`chip${connections[link] ? " accent" : ""}`} aria-label={description} title={description}><DashboardIcon name={link === "ble" ? "bt" : "wifi"} size={14} /><i className="dot" />{label}</span>;
+            const linkConnected = link === "ble" && native ? nativeBleConnected : connections[link];
+            const description = `${language === "zh" ? "手机与 ESP32" : "Phone to ESP32"} · ${label} · ${t(linkConnected ? "connected" : "disconnected")}`;
+            return <span key={link} className={`chip${linkConnected ? " accent" : ""}`} aria-label={description} title={description}><DashboardIcon name={link === "ble" ? "bt" : "wifi"} size={14} /><i className="dot" />{label}</span>;
           })}</div>
           <div className="hero-stage">
             <div className="bignum left"><b className="tnum"><span data-num={soc ?? ""} data-key="soc">{soc ?? "—"}</span><i>%</i></b></div>
