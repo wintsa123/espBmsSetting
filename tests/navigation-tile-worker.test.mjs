@@ -25,7 +25,7 @@ function fixture({ secret = "server-only", upstream } = {}) {
 
 test("navigation tile proxies fixed coordinates while holding the provider key server-side", async () => {
   const { requests, send } = fixture();
-  const result = await send(tile);
+  const result = await send(tile, { headers: { "User-Agent": "Mozilla/5.0" } });
   assert.equal(result.status, 200);
   assert.equal(result.headers.get("Content-Type"), "image/png");
   assert.equal(result.headers.get("Cache-Control"), "public, max-age=86400");
@@ -36,6 +36,7 @@ test("navigation tile proxies fixed coordinates while holding the provider key s
   assert.equal(url.pathname, "/DataServer");
   assert.deepEqual(Object.fromEntries(url.searchParams), { T: "vec_w", x: "53955", y: "24846", l: "16", tk: "server-only" });
   assert.equal(init.redirect, "manual");
+  assert.equal(new Headers(init.headers).get("User-Agent"), "BMSNavigation/1.0");
 });
 
 test("invalid tile requests and missing configuration never reach the provider", async () => {

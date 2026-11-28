@@ -17,7 +17,11 @@ async function navigationTile(url: URL, key: string | undefined): Promise<Respon
   const target = new URL("/DataServer", `https://t${(x + y) % 8}.tianditu.gov.cn`);
   target.search = new URLSearchParams({ T: "vec_w", x: String(x), y: String(y), l: String(zoom), tk: key }).toString();
   try {
-    const upstream = await fetch(target, { redirect: "manual", signal: AbortSignal.timeout(10000) });
+    const upstream = await fetch(target, {
+      redirect: "manual",
+      signal: AbortSignal.timeout(10000),
+      headers: { "User-Agent": "BMSNavigation/1.0" },
+    });
     if (upstream.ok && /^image\/png(?:\s*;|$)/i.test(upstream.headers.get("Content-Type") ?? "")) {
       return new Response(upstream.body, { headers: { ...headers, "Content-Type": "image/png", "Cache-Control": "public, max-age=86400" } });
     }
