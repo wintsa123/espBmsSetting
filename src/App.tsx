@@ -47,6 +47,16 @@ function companionTheme() {
   return { dark: root.dataset.theme === "dark", colors: JSON.stringify(colors) };
 }
 type Transport = "http" | "ble";
+type NativeTransportPreference = { transport: Transport; address?: string };
+const NATIVE_TRANSPORT_KEY = "bms-native-panel-transport";
+
+function readNativeTransportPreference(): NativeTransportPreference | undefined {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(NATIVE_TRANSPORT_KEY) || "null");
+    if (saved?.transport === "ble") return { transport: "ble" };
+    if (saved?.transport === "http") return { transport: "http", address: typeof saved.address === "string" ? saved.address : "" };
+  } catch { /* Storage may be unavailable in the WebView. */ }
+}
 type Tab = "overview" | "rides" | "device";
 type DeviceSheet = "history" | "bms" | "controller";
 type JsonRecord = Record<string, unknown>;
@@ -401,7 +411,12 @@ export default function App() {
     if (webFeature) featureHeading.current?.focus({ preventScroll: true });
     else if (featureTrigger.current?.isConnected) featureTrigger.current.focus({ preventScroll: true });
   }, [webFeature]);
-  const [transport, setTransport] = useState<Transport>("http");
+  const [savedNativeTransport] = useState(() => native ? readNativeTransportPreference() : undefined);
+  const preferredNativeTransport = useRef(savedNativeTransport?.transport);
+  const pendingConnectionSettings = useRef(false);
+  const nativeRecovery = useRef({ inFlight: false, retryAt: 0 });
+  const [transport, setTransport] = useState<Transport>(() => webFeature === "cast" ? "http"
+    : savedNativeTransport?.transport ?? (native?.bleConnected() ? "ble" : "http"));
   const [tab, setTab] = useState<Tab>("overview");
   const [homeEditing, setHomeEditing] = useState(false);
   const [deviceSheet, setDeviceSheet] = useState<DeviceSheet | null>(null);
@@ -421,8 +436,9 @@ export default function App() {
         versionCode: typeof info?.versionCode === "number" ? info.versionCode : undefined };
     } catch { return {}; }
   });
-  const [deviceAddress, setDeviceAddress] = useState(() => featureFromLocation() === "cast" ? new URLSearchParams(window.location.search).get("host") || "" : "");
-  const baseUrl = normalizeBaseUrl(deviceAddress);
+  const [deviceAddress, setDeviceAddress] = useState(savedNativeTransport?.address ?? "");
+  const castAddress = webFeature === "cast" ? new URLSearchParams(window.location.search).get("host") : null;
+  const baseUrl = normalizeBaseUrl(castAddress || deviceAddress);
   const [status, setStatus] = useState<Status>({});
   const hotspotStatusRevision = useRef(0);
   const localDeviceAddressSpace = useRef<{ origin: string; options: RequestInit } | undefined>(undefined);
@@ -440,7 +456,7 @@ export default function App() {
   const [historyAvailable, setHistoryAvailable] = useState(false);
   const [connections, setConnections] = useState<Record<Transport, boolean>>({ ble: false, http: false });
   const connected = connections[transport];
-  const [nativeBleConnected, setNativeBleConnected] = useState(false);
+  const [nativeBleConnected, setNativeBleConnected] = useState(() => native?.bleConnected() ?? false);
   const rideData = useRideData(sessions, connected, transport === "http", `${transport}:${baseUrl}`, api);
   const phoneRef = useRef<HTMLDivElement>(null);
   const [clock, setClock] = useState(() => new Date());
@@ -463,7 +479,7 @@ export default function App() {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [ble, setBle] = useState<BleState>({});
-  const transportRef = useRef<Transport>("http");
+  const transportRef = useRef<Transport>(transport);
   const bleRef = useRef<BleState>({});
   const bleQueue = useRef<Promise<unknown>>(Promise.resolve());
   const pendingBle = useRef(new Map<number, PendingBle>());
@@ -483,20 +499,6 @@ export default function App() {
     const timer = window.setTimeout(() => setMessage(""), 4000);
     return () => window.clearTimeout(timer);
   }, [message]);
-
-  useEffect(() => {
-    if (!native) return;
-    const updateNativeBleConnection = () => {
-      if (!document.hidden) setNativeBleConnected(native.bleConnected());
-    };
-    updateNativeBleConnection();
-    const timer = window.setInterval(updateNativeBleConnection, 1000);
-    document.addEventListener("visibilitychange", updateNativeBleConnection);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", updateNativeBleConnection);
-    };
-  }, [native]);
 
   useEffect(() => {
     const timer = window.setInterval(async () => {
@@ -539,6 +541,42 @@ export default function App() {
       delete window.bmsConnectionSettingsClosed;
     };
   }, [native]);
+
+  useEffect(() => {
+    if (!native) return;
+    const updateNativeBleConnection = () => {
+      if (document.hidden) return;
+      const ready = native.bleConnected();
+      setNativeBleConnected(ready);
+      if (webFeature || busy || pendingConnectionSettings.current || !window.bmsNativeRequest) return;
+
+      const next = preferredNativeTransport.current ?? (ready ? "ble" : undefined);
+      if (!next || (next === "ble" && !ready) || (next === transportRef.current && connections[next])) return;
+      const recovery = nativeRecovery.current;
+      if (recovery.inFlight || Date.now() < recovery.retryAt) return;
+      recovery.inFlight = true;
+      setCurrentTransport(next);
+      void run("", async () => {
+        try {
+          await refresh();
+          await loadManifest();
+        } catch {
+          recovery.retryAt = Date.now() + 5000;
+        } finally {
+          recovery.inFlight = false;
+        }
+      });
+    };
+    let active = true;
+    queueMicrotask(() => { if (active) updateNativeBleConnection(); });
+    const timer = window.setInterval(updateNativeBleConnection, 1000);
+    document.addEventListener("visibilitychange", updateNativeBleConnection);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", updateNativeBleConnection);
+    };
+  }, [native, webFeature, busy, connections, baseUrl]);
 
   useEffect(() => {
     if (!connected || busy) return;
@@ -724,7 +762,22 @@ export default function App() {
   }
 
   function openConnectionSettings(kind: Transport) {
-    const connect = kind === "http" ? connectHttp : connectBle;
+    const connect = async () => {
+      try {
+        await (kind === "http" ? connectHttp() : connectBle());
+      } finally {
+        pendingConnectionSettings.current = false;
+      }
+    };
+    if (native) {
+      pendingConnectionSettings.current = true;
+      preferredNativeTransport.current = kind;
+      nativeRecovery.current.retryAt = 0;
+      try {
+        const preference: NativeTransportPreference = kind === "http" ? { transport: kind, address: deviceAddress.trim() } : { transport: kind };
+        window.localStorage.setItem(NATIVE_TRANSPORT_KEY, JSON.stringify(preference));
+      } catch { /* The current page still remembers the choice. */ }
+    }
     if (!native?.openConnectionSettings) { void connect(); return; }
     window.bmsConnectionSettingsClosed = () => {
       delete window.bmsConnectionSettingsClosed;
