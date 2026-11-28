@@ -17,6 +17,7 @@ import HomeDashboard from "./HomeDashboard";
 import GpsRideCard from "./GpsRideCard";
 import GpsTrackMap, { type TrackPoint, validGpsPoint } from "./GpsTrackMap";
 import previewGroups from "./preview-controls.json";
+import type { DeviceRequestOptions } from "./hotspot-control";
 
 const CONTROL_SERVICE_UUID = "4f91e100-23b2-4ee7-9f9a-86d1093f0a01";
 const CONTROL_TX_UUID = "4f91e100-23b2-4ee7-9f9a-86d1093f0a02";
@@ -45,6 +46,7 @@ type Status = {
   speed_unit?: string;
   bms?: string;
   wifi?: string;
+  setup_ap_enabled?: boolean;
   ota?: string;
   local_battery_mv?: number | null;
   pack_voltage_mv?: number | null;
@@ -356,6 +358,8 @@ export default function App() {
   const [deviceAddress, setDeviceAddress] = useState(castLanding ? new URLSearchParams(window.location.search).get("host") || "" : "");
   const baseUrl = normalizeBaseUrl(deviceAddress);
   const [status, setStatus] = useState<Status>({});
+  const hotspotStatusRevision = useRef(0);
+  const localDeviceAddressSpace = useRef<{ origin: string; options: RequestInit } | undefined>(undefined);
   const [config, setConfig] = useState<Config>({
     language: "zh",
     display_rotation: "landscape",
@@ -489,7 +493,10 @@ export default function App() {
     }
   }
 
-  async function api(path: string, options: RequestInit = {}): Promise<unknown> {
+  async function api(path: string, options: DeviceRequestOptions = {}): Promise<unknown> {
+    if (options.transport && options.transport !== transportRef.current) {
+      throw new Error("设备连接方式已切换");
+    }
     if (native && window.bmsNativeRequest) {
       return window.bmsNativeRequest(options.method || "GET", path, String(options.body || ""), transportRef.current === "ble" ? "ble" : baseUrl);
     }
@@ -502,30 +509,37 @@ export default function App() {
       bleQueue.current = reply;
       return reply;
     }
+    if (options.transport === "ble") throw new Error("设备蓝牙未连接");
     return httpApi(path, options);
   }
 
-  async function httpApi(path: string, options: RequestInit = {}): Promise<unknown> {
+  async function httpApi(path: string, options: DeviceRequestOptions = {}): Promise<unknown> {
     if (native && window.bmsNativeRequest) return window.bmsNativeRequest(options.method || "GET", path, String(options.body || ""), baseUrl);
-    const headers = new Headers(options.headers || {});
-    if (options.body && !headers.has("content-type")) headers.set("content-type", "application/json");
+    const { transport: _transport, retryLocalAddress, ...init } = options;
+    const headers = new Headers(init.headers || {});
+    if (init.body && !headers.has("content-type")) headers.set("content-type", "application/json");
 
     const response = await fetchLocalDevice(normalizeBaseUrl(baseUrl) + path, {
-      ...options,
+      ...init,
       headers,
       mode: "cors",
       cache: "no-store",
-    });
+    }, retryLocalAddress);
     if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
     return response.headers.get("content-type")?.includes("application/json") ? response.json() : response.text();
   }
 
-  async function fetchLocalDevice(url: string, options: RequestInit) {
-    const attempts = [{ targetAddressSpace: "local" }, { targetAddressSpace: "private" }, {}] as RequestInit[];
+  async function fetchLocalDevice(url: string, options: RequestInit, retry = true) {
+    const addressSpaces = [{ targetAddressSpace: "local" }, { targetAddressSpace: "private" }, {}] as RequestInit[];
+    const origin = new URL(url).origin;
+    const lastAddressSpace = localDeviceAddressSpace.current;
+    const attempts = retry ? addressSpaces : [lastAddressSpace?.origin === origin ? lastAddressSpace.options : addressSpaces[0]];
     let lastError: unknown;
     for (const extra of attempts) {
       try {
-        return await fetch(url, { ...options, ...extra });
+        const response = await fetch(url, { ...options, ...extra });
+        if (response.ok) localDeviceAddressSpace.current = { origin, options: extra };
+        return response;
       } catch (error) {
         lastError = error;
       }
@@ -696,12 +710,20 @@ export default function App() {
     });
   }
 
+  function updateHotspotState(enabled?: boolean) {
+    if (transportRef.current !== transport) return;
+    hotspotStatusRevision.current += 1;
+    setStatus(current => ({ ...current, setup_ap_enabled: enabled }));
+  }
+
   async function refresh() {
     const link = transportRef.current;
+    const hotspotRevision = hotspotStatusRevision.current;
     let data: Status;
     try { data = (await api("/api/status")) as Status; }
     catch (error) { setConnections(current => ({ ...current, [link]: false })); setStatus({}); setSessions([]); setRideRecords([]); setHistoryAvailable(false); throw error; }
-    setStatus(data);
+    setStatus(current => hotspotRevision === hotspotStatusRevision.current
+      ? data : { ...data, setup_ap_enabled: current.setup_ap_enabled });
     setConnections(current => ({ ...current, [link]: true }));
     try {
       const history = (await api("/api/history/sessions")) as { ready?: boolean; sessions?: RideSession[] };
@@ -972,7 +994,7 @@ export default function App() {
             {native && <button className="btn tonal" onClick={() => openCompanion("settings")}>{zh ? "同步与地图设置" : "Sync & map settings"}</button>}
           </div>
         </article>
-        <DeviceControls key={`${transport}:${baseUrl}`} language={language} connected={connected} request={api} onBusy={setBusy} onCatalog={setRemoteCards} focusId={tab === "rides" ? focusControl : ""} onNotify={setMessage} http={transport === "http"} status={{ ...status }} connectionTarget={connectionTarget} onConnectionClose={() => setConnectionTarget(null)} onConnectionSaved={refresh} />
+        <DeviceControls key={`${transport}:${baseUrl}`} language={language} connected={connected} request={api} onBusy={setBusy} onCatalog={setRemoteCards} focusId={tab === "rides" ? focusControl : ""} onNotify={setMessage} http={transport === "http"} status={status} onHotspotState={updateHotspotState} connectionTarget={connectionTarget} onConnectionClose={() => setConnectionTarget(null)} onConnectionSaved={refresh} />
       </section>
 
       <section className={tab === "device" ? "panel page active" : "panel page"} aria-label={language === "zh" ? "设置" : "Settings"}>

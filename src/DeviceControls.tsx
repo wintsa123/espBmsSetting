@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import "./DeviceControls.css";
 import DashboardSheet from "./DashboardSheet";
 import { dashboardIcon } from "./vendor/dashboard-parts";
@@ -7,6 +7,7 @@ import previewSettings from "./preview-settings.json";
 import BrowserBluetooth from "./BrowserBluetooth";
 import GpsStatus from "./GpsStatus";
 import DeviceConnectionForm from "./DeviceConnectionForm";
+import { toggleHotspot, type DeviceRequestOptions } from "./hotspot-control";
 
 const preview = import.meta.env.MODE === "preview";
 type Option = { value: string; label: { zh: string; en: string } };
@@ -27,6 +28,11 @@ const styleChoices: Record<string, { value: number; zh: string; en: string; imag
     { value: 2, zh: "本田开机", en: "Honda startup", image: "honda-boot" },
   ],
 };
+
+function isUnsetTireControl(control: Control) {
+  return control.value === 0 && typeof control.min === "number" && control.min > 0 &&
+    (control.id === "tire_rim" || control.id === "tire_width" || control.id === "tire_aspect");
+}
 
 function controlTitle(control: Control, language: "zh" | "en") {
   if (control.id === "dashboard_style") return language === "zh" ? "仪表样式" : "Dashboard style";
@@ -60,11 +66,12 @@ const previewControls = preview ? groupControls([...previewGroups.flatMap(group 
   ...(["bms", "controller"] as const).map(binding => ({ id: `${binding}_mac`, zh: "蓝牙连接", en: "Bluetooth connection", binding })),
 ]) : [];
 
-export function DeviceControls({ language, connected, request, onBusy, onCatalog, focusId, onNotify, http, status, connectionTarget, onConnectionClose, onConnectionSaved }: {
+export function DeviceControls({ language, connected, request, onBusy, onCatalog, focusId, onNotify, http, status, onHotspotState, connectionTarget, onConnectionClose, onConnectionSaved }: {
   language: "zh" | "en"; connected: boolean; onBusy: (busy: boolean) => void;
-  request: (path: string, options?: RequestInit) => Promise<unknown>;
+  request: (path: string, options?: DeviceRequestOptions) => Promise<unknown>;
   onCatalog?: (controls: Control[]) => void; focusId?: string; onNotify: (message: string) => void;
   http: boolean; status: Record<string, unknown>;
+  onHotspotState: (enabled?: boolean) => void;
   connectionTarget?: "bms" | "controller" | null; onConnectionClose?: () => void; onConnectionSaved?: () => Promise<void>;
 }) {
   const zh = language === "zh";
@@ -73,6 +80,8 @@ export function DeviceControls({ language, connected, request, onBusy, onCatalog
   const [confirmation, setConfirmation] = useState<Control>();
   const [values, setValues] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  const hotspotInFlight = useRef(false);
+  const [hotspotFeedback, setHotspotFeedback] = useState<"pending" | "not-sent" | "acknowledged" | "unknown">();
   const [config, setConfig] = useState<Record<string, unknown>>(preview ? {bms_type:"ant"} : {});
   const [bindingSource, setBindingSource] = useState<"esp" | "computer">(!window.BmsNative ? "computer" : "esp");
   const [bindingMac, setBindingMac] = useState("");
@@ -93,7 +102,7 @@ export function DeviceControls({ language, connected, request, onBusy, onCatalog
   useEffect(() => { if (connected && !preview) void load(); }, [connected]);
 
   function openEditor(control: Control) {
-    setValues(current => ({ ...current, [control.id]: String(control.value ?? "") }));
+    setValues(current => ({ ...current, [control.id]: isUnsetTireControl(control) ? "" : String(control.value ?? "") }));
     setBindingMac(String(config[control.id] || "")); setCandidates([]); setBindingSource(!window.BmsNative ? "computer" : "esp"); setSelected(control);
   }
   async function perform(task: () => Promise<void>) {
@@ -109,7 +118,14 @@ export function DeviceControls({ language, connected, request, onBusy, onCatalog
       const controls: Control[] = [];
       for (const id of ["display", "vehicle", "connection", "system"]) {
         const result = await request(`/api/controls?group=${id}`) as { controls: Control[] };
-        if (!Array.isArray(result.controls) || !result.controls.every(control => typeof control.id === "string" && typeof control.zh === "string" && typeof control.en === "string" && (control.value === undefined || ([control.value, control.min, control.max, control.step].every(Number.isInteger) && control.min! <= control.value && control.value <= control.max! && control.step! > 0)))) throw new Error("Invalid controls");
+        if (!Array.isArray(result.controls) || !result.controls.every(control => (
+          typeof control.id === "string" && typeof control.zh === "string" && typeof control.en === "string" &&
+          (control.value === undefined || (
+            [control.value, control.min, control.max, control.step].every(Number.isInteger) &&
+            control.min! <= control.max! && control.step! > 0 &&
+            (isUnsetTireControl(control) || (control.min! <= control.value && control.value <= control.max!))
+          ))
+        ))) throw new Error("Invalid controls");
         controls.push(...result.controls);
       }
       controls.push(...settingsControls(manifest.sections.flatMap(section => section.items)), ...bmsControls(deviceConfig));
@@ -119,8 +135,46 @@ export function DeviceControls({ language, connected, request, onBusy, onCatalog
       setConfig(deviceConfig); setGroups(groupControls(controls));
     });
   }
+  function hotspotStateLabel(enabled: boolean) {
+    return enabled ? (zh ? "已开启" : "On") : (zh ? "已关闭" : "Off");
+  }
+
+  async function changeHotspot() {
+    if (hotspotInFlight.current) return;
+    hotspotInFlight.current = true;
+    setHotspotFeedback("pending");
+    try {
+      await perform(async () => {
+        const result = await toggleHotspot(request, http ? "http" : "ble");
+        if (result.kind === "not-sent") {
+          onHotspotState();
+          setHotspotFeedback("not-sent");
+          return;
+        }
+        onHotspotState(result.enabled);
+        if (result.enabled === undefined) {
+          setHotspotFeedback(result.acknowledged ? "acknowledged" : "unknown");
+          return;
+        }
+        setHotspotFeedback(undefined);
+        const state = hotspotStateLabel(result.enabled);
+        if (result.kind === "confirmed") {
+          onNotify(zh ? `设备确认热点${state}` : `Device confirms hotspot is ${state.toLowerCase()}`);
+        } else {
+          onNotify(zh ? `设备仍报告热点${state}，切换未确认。` : `The device still reports hotspot ${state.toLowerCase()}. Change unconfirmed.`);
+        }
+      });
+    } finally {
+      hotspotInFlight.current = false;
+    }
+  }
+
   async function send(control: Control) {
     setConfirmation(undefined);
+    if (control.id === "wifi" && connected && !preview) {
+      await changeHotspot();
+      return;
+    }
     await perform(async () => {
       const value = control.value === undefined ? undefined : Number(values[control.id]);
       if (control.secret && !/^[0-9]{6}$/.test(values[control.id] || "")) throw new Error(zh ? "请输入六位数字配对码" : "Enter six digits");
@@ -142,12 +196,28 @@ export function DeviceControls({ language, connected, request, onBusy, onCatalog
     if (control.secret) setValues(current => ({...current,[control.id]:""}));
   }
   const disabled = busy || (!connected && !preview);
+  const hotspotEnabled = connected && typeof status.setup_ap_enabled === "boolean" ? status.setup_ap_enabled : undefined;
+  const hotspotNotice = hotspotEnabled === undefined && hotspotFeedback && hotspotFeedback !== "pending"
+    ? hotspotFeedback === "not-sent"
+      ? (zh ? "无法读取设备热点状态，未发送切换指令。" : "Could not read the device hotspot status. No toggle was sent.")
+      : [
+        hotspotFeedback === "acknowledged" && (zh ? "设备已接收指令。" : "The device accepted the request."),
+        zh ? "热点状态未确认。" : "Hotspot status is unconfirmed.",
+        http
+          ? (zh ? "请通过蓝牙连接设备后查看热点状态。" : "Connect to the device over Bluetooth to check the hotspot status.")
+          : (zh ? "请刷新读取设备热点状态。" : "Refresh to read the device hotspot status."),
+      ].filter(Boolean).join(zh ? "" : " ")
+    : undefined;
+  const hotspotState = hotspotFeedback === "pending"
+    ? (zh ? "正在确认…" : "Checking…")
+    : hotspotEnabled === undefined ? (zh ? "未确认" : "Unconfirmed") : hotspotStateLabel(hotspotEnabled);
   const info: Record<string, [string, unknown][]> = {
-    hotspot: [[zh ? "名称" : "Name", config.setup_ap_ssid], [zh ? "状态" : "Status", config.setup_ap_state]],
+    hotspot: [[zh ? "名称" : "Name", config.setup_ap_ssid], [zh ? "状态" : "Status", hotspotState]],
     bluetooth: [[zh ? "名称" : "Name", "ESP32BMSGPS"]],
   };
   return <section className="stack device-controls" aria-label={zh ? "面板功能控制" : "Panel controls"}>
     <div className="card-head"><h2 className="card-title">{zh ? "设备设置" : "Device settings"}</h2></div>
+    {hotspotNotice && <p className="empty" role="status">{hotspotNotice}</p>}
     {preview && <p className="control-preview">{zh ? "测试预览" : "Preview"}</p>}
     {!connected && !preview && <p className="empty">{zh ? "连接设备后读取设置项" : "Connect and load device settings"}</p>}
     {groups.filter(group => preview || group.controls.length || (group.id === "gps" && status.gps_fix !== undefined)).map(group => <details className="card feature-group" key={group.id}>
@@ -156,7 +226,7 @@ export function DeviceControls({ language, connected, request, onBusy, onCatalog
         {group.id === "gps" && <GpsStatus language={language} status={status} />}
         {info[group.id]?.map(([label, value]) => <div className="kv" key={label}><span className="k">{label}</span><span className="v">{String(value ?? "—")}</span></div>)}
         {group.controls.map(control => <button type="button" className="quiet feature-row" key={control.id} id={`control-${control.id}`} data-feature-focus={focusId === control.id} disabled={disabled || (!!control.binding && !http && !preview)} onClick={() => { if (control.value !== undefined || control.binding || control.secret) openEditor(control); else setConfirmation(control); }}>
-          <span className={control.confirm ? "control-danger" : ""}>{controlTitle(control, language)}</span><span className="feature-value">{control.secret ? (zh ? "修改" : "Edit") : control.options ? control.options[control.value!]?.label[language] : control.binding ? (zh ? "扫描绑定" : "Scan & bind") : control.value === undefined ? (zh ? "执行" : "Run") : styleChoices[control.id]?.find(choice => choice.value === control.value)?.[language] ?? control.value}</span>{(control.value !== undefined || control.binding || control.secret) && <span aria-hidden="true">›</span>}
+          <span className={control.confirm ? "control-danger" : ""}>{controlTitle(control, language)}</span><span className="feature-value">{control.secret ? (zh ? "修改" : "Edit") : control.options ? control.options[control.value!]?.label[language] : control.binding ? (zh ? "扫描绑定" : "Scan & bind") : control.value === undefined ? (zh ? "执行" : "Run") : isUnsetTireControl(control) ? (zh ? "未设置" : "Not set") : styleChoices[control.id]?.find(choice => choice.value === control.value)?.[language] ?? control.value}</span>{(control.value !== undefined || control.binding || control.secret) && <span aria-hidden="true">›</span>}
         </button>)}
 
       </div>

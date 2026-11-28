@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { startPanelStream, streamError, type DeviceRequest } from "./panel-stream";
+import { routeWindowPoints } from "./route-window";
 import { destinationCoordinates, planRide, rideProgress, searchPlaces, toGcj, type Fix, type Place, type Route } from "./web-navigation";
 
 type Progress = ReturnType<typeof rideProgress>;
@@ -32,7 +33,7 @@ function drawGuidance(context: CanvasRenderingContext2D, guidance: Guidance | un
   if (progress.offRoute || !progress.reliable || status) return;
 
   const start = (progress.matched ?? 0) - 70;
-  const points = route.points.filter((_, index) => route.cumulative[index] >= start && route.cumulative[index] <= start + 700);
+  const points = routeWindowPoints(route, start, start + 700);
   if (points.length < 2) return;
   const scale = Math.cos(fix.point[1] * Math.PI / 180);
   let minX = 0, maxX = 0, minY = 0, maxY = 0;
