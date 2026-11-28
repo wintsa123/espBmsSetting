@@ -10,7 +10,10 @@ export default {
     // Native updates verify the exact signed URL and reject redirects.
     if (/^\/web\/web-\d+\/index\.html$/.test(url.pathname)) {
       url.pathname = url.pathname.slice(0, -"index.html".length);
-      return env.ASSETS.fetch(new Request(url, request));
+      const asset = await env.ASSETS.fetch(new Request(url, request));
+      const response = new Response(asset.body, asset);
+      response.headers.append("Cache-Control", "no-transform");
+      return response;
     }
     if (!url.pathname.startsWith(`${prefix}/`)) return env.ASSETS.fetch(request);
     const path = url.pathname.slice(prefix.length);
