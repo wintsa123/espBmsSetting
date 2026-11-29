@@ -1,9 +1,9 @@
 {
-  "versionCode": 14,
-  "versionName": "0.4.10",
-  "url": "/apk/two-wheel-control-14.apk",
-  "size": 4275512,
-  "note": "修复导航候选、Wi-Fi 与蓝牙的独立状态、投屏跟随面板方向和 App 更新。改进音乐同步与自动歌词。",
-  "publishedAt": "2026-11-29T03:52:09+08:00",
-  "sha256": "baa3b6e9e57e03b4ee4c182287c5c48afbdc16f7a492dbda82bcc4a0500d221b"
+  "versionCode": 15,
+  "versionName": "0.4.11",
+  "url": "/apk/two-wheel-control-15.apk",
+  "size": 4291896,
+  "sha256": "050adead7dc5548e4f7ca14b34b426b2834341a6fe790f624990af69fc8246ed",
+  "note": "?????????????????????????????ESP32-S3 ??????????????",
+  "publishedAt": "2026-11-30T00:34:08+08:00"
 }
