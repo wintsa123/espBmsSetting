@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-11-30T00:23:42+08:00",
+  "updatedAt": "2026-11-30T01:44:26+08:00",
   "firmwares": [
     {
       "profile": "esp32",
@@ -15,11 +15,11 @@
       "profile": "esp32s3-n16r8-st7796-ft6336",
       "name": "ESP32-S3 N16R8（ST7796 / FT6336）",
       "chip": "esp32s3",
-      "version": "f6b1b87",
+      "version": "1d1ff24",
       "url": "/firmware/esp32s3-n16r8-st7796-ft6336.bin",
-      "size": 1889056,
-      "code": "2404",
-      "note": "改进歌名和歌词同步，支持手机下发缺失字形及长歌名滚动。适用于 ST7796 16 位并口屏和 FT6336 触摸的 N16R8 板型。"
+      "size": 1891184,
+      "code": "3002",
+      "note": "自动保存最近 8 次重启原因和可恢复的运行快照。通过串口发送 resetlog 可查询。适用于 ST7796 16 位并口屏和 FT6336 触摸的 N16R8 板型。"
     }
   ]
 }
