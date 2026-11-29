@@ -16,28 +16,9 @@ type Group = { id: string; zh: string; en: string; controls: Control[] };
 type Setting = { id: string; kind: string; label: { zh: string; en: string }; value?: string | number | null; min?: number; max?: number; step?: number; options?: Option[] };
 const configGroups: Record<string, string> = { brightness: "system", volume: "system", display_rotation: "system", speed_unit: "dashboard", speed_source: "dashboard", bms_type: "bms", controller_type: "controller", ant_channel: "bms", bluebabe_code: "bms" };
 
-const styleChoices: Record<string, { value: number; zh: string; en: string; image: string }[]> = {
-  dashboard_style: [
-    { value: 0, zh: "宝马 S1000RR", en: "BMW S1000RR", image: "bmw-dashboard" },
-    { value: 1, zh: "控制器监控", en: "Controller monitor", image: "controller-dashboard" },
-    { value: 2, zh: "本田火刃", en: "Honda Fireblade", image: "honda-dashboard" },
-  ],
-  boot_style: [
-    { value: 0, zh: "充电动画", en: "Charging", image: "charge-boot" },
-    { value: 1, zh: "宝马开机", en: "BMW startup", image: "bmw-boot" },
-    { value: 2, zh: "本田开机", en: "Honda startup", image: "honda-boot" },
-  ],
-};
-
 function isUnsetTireControl(control: Control) {
   return control.value === 0 && typeof control.min === "number" && control.min > 0 &&
     (control.id === "tire_rim" || control.id === "tire_width" || control.id === "tire_aspect");
-}
-
-function controlTitle(control: Control, language: "zh" | "en") {
-  if (control.id === "dashboard_style") return language === "zh" ? "仪表样式" : "Dashboard style";
-  if (control.id === "boot_style") return language === "zh" ? "开机动画" : "Boot animation";
-  return control[language];
 }
 
 function settingsControls(items: Setting[]): Control[] {
@@ -87,7 +68,7 @@ export function DeviceControls({ language, connected, request, onBusy, onCatalog
   const [bindingMac, setBindingMac] = useState("");
   const [candidates, setCandidates] = useState<{ mac: string; name?: string; rssi?: number }[]>([]);
   useEffect(() => { onBusy(busy); return () => onBusy(false); }, [busy, onBusy]);
-  useEffect(() => { onCatalog?.(groups.flatMap(group => group.controls.map(control => ({ ...control, zh: controlTitle(control, "zh"), en: controlTitle(control, "en") })))); }, [groups, onCatalog]);
+  useEffect(() => { onCatalog?.(groups.flatMap(group => group.controls)); }, [groups, onCatalog]);
   useEffect(() => {
     if (!focusId) return;
     const timer = window.setTimeout(() => {
@@ -227,7 +208,7 @@ export function DeviceControls({ language, connected, request, onBusy, onCatalog
         {group.id === "gps" && <GpsStatus language={language} status={status} />}
         {info[group.id]?.map(([label, value]) => <div className="kv" key={label}><span className="k">{label}</span><span className="v">{String(value ?? "—")}</span></div>)}
         {group.controls.map(control => <button type="button" className="quiet feature-row" key={control.id} id={`control-${control.id}`} data-feature-focus={focusId === control.id} disabled={disabled || (!!control.binding && !http && !preview)} onClick={() => { if (control.value !== undefined || control.binding || control.secret) openEditor(control); else setConfirmation(control); }}>
-          <span className={control.confirm ? "control-danger" : ""}>{controlTitle(control, language)}</span><span className="feature-value">{control.secret ? (zh ? "修改" : "Edit") : control.options ? control.options[control.value!]?.label[language] : control.binding ? (zh ? "扫描绑定" : "Scan & bind") : control.value === undefined ? (zh ? "执行" : "Run") : isUnsetTireControl(control) ? (zh ? "未设置" : "Not set") : styleChoices[control.id]?.find(choice => choice.value === control.value)?.[language] ?? control.value}</span>{(control.value !== undefined || control.binding || control.secret) && <span aria-hidden="true">›</span>}
+          <span className={control.confirm ? "control-danger" : ""}>{control[language]}</span><span className="feature-value">{control.secret ? (zh ? "修改" : "Edit") : control.options ? control.options[control.value!]?.label[language] : control.binding ? (zh ? "扫描绑定" : "Scan & bind") : control.value === undefined ? (zh ? "执行" : "Run") : isUnsetTireControl(control) ? (zh ? "未设置" : "Not set") : control.value}</span>{(control.value !== undefined || control.binding || control.secret) && <span aria-hidden="true">›</span>}
         </button>)}
       </div>
     </section>)}
@@ -250,13 +231,12 @@ export function DeviceControls({ language, connected, request, onBusy, onCatalog
         onConnectionClose?.();
       }} />}
     </DashboardSheet>
-    <DashboardSheet center={!!confirmation} open={!!selected || !!confirmation} title={selected ? controlTitle(selected, language) : confirmation ? controlTitle(confirmation, language) : ""} closeLabel={zh ? "取消" : "Cancel"} onClose={() => { setSelected(undefined); setConfirmation(undefined); setValues({}); }}>
+    <DashboardSheet center={!!confirmation} open={!!selected || !!confirmation} title={selected ? selected[language] : confirmation ? confirmation[language] : ""} closeLabel={zh ? "取消" : "Cancel"} onClose={() => { setSelected(undefined); setConfirmation(undefined); setValues({}); }}>
       <div className="device-forms control-editor">
         {selected && !confirmation && !selected.binding && <form className="control-item" onSubmit={event => { event.preventDefault(); void send(selected); }}>
-          {styleChoices[selected.id] ? <div className="control-style-options" role="radiogroup" aria-label={controlTitle(selected, language)}>{styleChoices[selected.id].filter(choice => choice.value >= selected.min! && choice.value <= selected.max!).map(choice => <button key={choice.value} type="button" className="quiet control-style-choice" role="radio" aria-label={choice[language]} aria-checked={Number(values[selected.id]) === choice.value} disabled={disabled} onClick={() => setValues(current => ({ ...current, [selected.id]: String(choice.value) }))}><img src={`${import.meta.env.BASE_URL}art/controls/${choice.image}.webp`} alt="" /><span>{choice[language]}</span><span className="control-style-check" aria-hidden="true">{Number(values[selected.id]) === choice.value ? "●" : "○"}</span></button>)}</div>
-          : selected.secret ? <label>{controlTitle(selected,language)}<input type="password" inputMode="numeric" pattern="[0-9]{6}" minLength={6} maxLength={6} required disabled={disabled} value={values[selected.id] || ""} onChange={event => setValues(current => ({...current,[selected.id]:event.target.value}))} /></label>
-           : selected.options ? <div className="control-option-list" role="radiogroup" aria-label={controlTitle(selected,language)}>{selected.options.map((option,index) => <label className="control-option" key={option.value}><input type="radio" name={selected.id} value={index} checked={Number(values[selected.id]) === index} disabled={disabled} onChange={() => setValues(current => ({...current,[selected.id]:String(index)}))} /><span>{option.label[language]}</span></label>)}</div>
-          : <label>{controlTitle(selected, language)}<input type="number" inputMode="numeric" required min={selected.min} max={selected.max} step={selected.step || 1} disabled={disabled} value={values[selected.id] || ""} onChange={event => setValues(current => ({...current,[selected.id]:event.target.value}))} /><small>{selected.min} – {selected.max}</small></label>}
+          {selected.secret ? <label>{selected[language]}<input type="password" inputMode="numeric" pattern="[0-9]{6}" minLength={6} maxLength={6} required disabled={disabled} value={values[selected.id] || ""} onChange={event => setValues(current => ({...current,[selected.id]:event.target.value}))} /></label>
+           : selected.options ? <div className="control-option-list" role="radiogroup" aria-label={selected[language]}>{selected.options.map((option,index) => <label className="control-option" key={option.value}><input type="radio" name={selected.id} value={index} checked={Number(values[selected.id]) === index} disabled={disabled} onChange={() => setValues(current => ({...current,[selected.id]:String(index)}))} /><span>{option.label[language]}</span></label>)}</div>
+          : <label>{selected[language]}<input type="number" inputMode="numeric" required min={selected.min} max={selected.max} step={selected.step || 1} disabled={disabled} value={values[selected.id] || ""} onChange={event => setValues(current => ({...current,[selected.id]:event.target.value}))} /><small>{selected.min} – {selected.max}</small></label>}
           <button className="btn tonal" disabled={disabled}>{zh ? "应用" : "Apply"}</button>
         </form>}
         {selected?.binding && !confirmation && <div className="control-item">
@@ -269,7 +249,7 @@ export function DeviceControls({ language, connected, request, onBusy, onCatalog
           </>}
         </div>}
         {selected && !confirmation && <button className="btn text" type="button" onClick={() => { setSelected(undefined); setValues({}); }}>{zh ? "取消" : "Cancel"}</button>}
-        {confirmation && <div role="alert"><p>{zh ? `确认执行“${controlTitle(confirmation, language)}”？` : `Confirm “${controlTitle(confirmation,language)}”?`}</p><div className="button-row"><button className="btn text" type="button" onClick={() => { setSelected(undefined); setConfirmation(undefined); setValues({}); }}>{zh ? "取消" : "Cancel"}</button><button className="btn" disabled={disabled} onClick={() => { if (confirmation.binding) { const binding=confirmation.binding; setConfirmation(undefined); void perform(async () => { if (!preview) await request(`/api/${binding}/bind`,{method:"POST",body:JSON.stringify({mac:bindingMac})}); onNotify(zh ? "绑定已提交" : "Binding submitted"); }); } else void send(confirmation); }}>{zh ? "确认执行" : "Confirm"}</button></div></div>}
+        {confirmation && <div role="alert"><p>{zh ? `确认执行“${confirmation[language]}”？` : `Confirm “${confirmation[language]}”?`}</p><div className="button-row"><button className="btn text" type="button" onClick={() => { setSelected(undefined); setConfirmation(undefined); setValues({}); }}>{zh ? "取消" : "Cancel"}</button><button className="btn" disabled={disabled} onClick={() => { if (confirmation.binding) { const binding=confirmation.binding; setConfirmation(undefined); void perform(async () => { if (!preview) await request(`/api/${binding}/bind`,{method:"POST",body:JSON.stringify({mac:bindingMac})}); onNotify(zh ? "绑定已提交" : "Binding submitted"); }); } else void send(confirmation); }}>{zh ? "确认执行" : "Confirm"}</button></div></div>}
       </div>
     </DashboardSheet>
   </section>;

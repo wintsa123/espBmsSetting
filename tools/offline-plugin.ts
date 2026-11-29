@@ -26,7 +26,7 @@ export function offlinePlugin(version: string, root = "dist"): Plugin {
     closeBundle() {
       writeFileSync(join(root, "web-version.json"), JSON.stringify({ version }));
       const entries = files(root).map(path => relative(root, path).replaceAll("\\", "/"))
-        .filter(path => !/^(apk\/|firmware\/|web\/|web-update\.json$|sw\.js$|_headers$|_redirects$|dashboard-update\.json$)/.test(path))
+        .filter(path => !/^(apk\/|firmware\/|instrument-themes\/|web\/|web-update\.json$|sw\.js$|_headers$|_redirects$|dashboard-update\.json$)/.test(path))
         .map(path => ({ path, sha256: createHash("sha256").update(readFileSync(join(root, path))).digest("hex") }));
       const sequence = Number(process.env.WEB_UPDATE_SEQUENCE || Date.now());
       if (!Number.isSafeInteger(sequence) || sequence < 1) throw new Error("Invalid WEB_UPDATE_SEQUENCE");

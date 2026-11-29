@@ -473,6 +473,14 @@ export default function App() {
   const [connections, setConnections] = useState<Record<Transport, boolean>>({ ble: false, http: false });
   const connected = connections[transport] && (!native || transport !== "http" || nativeWifiReachable);
   const [nativeBleConnected, setNativeBleConnected] = useState(() => native?.bleConnected() ?? false);
+  const openInstrumentMarket = () => {
+    const wifi = nativeWifi.current;
+    const wifiSelected = transportRef.current === "http" && preferredNativeTransport.current !== "ble";
+    const verifiedWifi = wifiSelected && connected && !pendingConnectionSettings.current && wifi.address === baseUrl && wifi.status;
+    const host = verifiedWifi ? /^http:\/\/((?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?)$/.exec(wifi.address)?.[1] ?? "" : "";
+    const theme = companionTheme();
+    native?.openInstrumentMarket?.(host, language, theme.dark, theme.colors);
+  };
   const rideData = useRideData(sessions, connected, transport === "http", `${transport}:${baseUrl}`, api);
   const phoneRef = useRef<HTMLDivElement>(null);
   const [clock, setClock] = useState(() => new Date());
@@ -1236,6 +1244,10 @@ export default function App() {
           </form>
         </section>
         {!native && <section className="card stack" id="language"><h2 className="card-title">{zh ? "网页语言" : "Page language"}</h2><Dropdown label={zh ? "网页语言" : "Page language"} value={language} options={[{ value: "zh", label: "中文" }, { value: "en", label: "English" }]} onChange={value => setWebLanguage(value === "en" ? "en" : "zh")} /></section>}
+        {typeof native?.openInstrumentMarket === "function" && <section className="card stack settings-detail" aria-labelledby="settings-instrument-title">
+          <div className="card-head"><DashboardIcon name="gauge" size={20} /><h2 className="card-title" id="settings-instrument-title">{zh ? "仪表" : "Instrument"}</h2></div>
+          <button type="button" className="btn tonal" onClick={openInstrumentMarket}>{zh ? "打开仪表市场" : "Open instrument market"}</button>
+        </section>}
         {native?.exportDiagnosticLogs && <section className="card stack settings-detail" aria-labelledby="settings-diagnostics-title">
           <div className="card-head"><DashboardIcon name="download" size={20} /><h2 className="card-title" id="settings-diagnostics-title">{zh ? "诊断日志" : "Diagnostic logs"}</h2></div>
           <p className="card-sub">{zh ? "导出 App 日志、版本和面板连接状态。" : "Export app logs, versions, and panel connection status."}</p>

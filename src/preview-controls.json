@@ -50,16 +50,6 @@
     "en": "Dashboard",
     "controls": [
       {
-        "id": "dashboard_style",
-        "zh": "仪表样式",
-        "en": "Dashboard style",
-        "confirm": false,
-        "value": 0,
-        "min": 0,
-        "max": 2,
-        "step": 1
-      },
-      {
         "id": "range",
         "zh": "满电预估续航 (km)",
         "en": "Full-charge range (km)",
@@ -123,16 +113,6 @@
     "zh": "系统",
     "en": "System",
     "controls": [
-      {
-        "id": "boot_style",
-        "zh": "开机动画",
-        "en": "Boot animation",
-        "confirm": false,
-        "value": 0,
-        "min": 0,
-        "max": 2,
-        "step": 1
-      },
       {
         "id": "level_position",
         "zh": "切换调节条位置",

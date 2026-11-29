@@ -11,7 +11,7 @@ const { outputText } = ts.transpileModule(
   readFileSync(source, "utf8").replace("import.meta.env.MODE", '"test"'),
   { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } },
 );
-const loadApp = compileFunction(outputText, ["require", "exports", "window", "document", "Date"]);
+const loadApp = compileFunction(outputText, ["require", "exports", "window", "document", "Date", "getComputedStyle"]);
 function HomeDashboard() { return null; }
 function DeviceControls() { return null; }
 function WebCast() { return null; }
@@ -26,16 +26,17 @@ function findNode(node, match) {
 const status = { version: "test", setup_ap_enabled: true };
 const WIFI_AP = "http://192.168.4.1";
 
-function mountDashboard({ native = true, bleConnected = false, storage = new Map(), pathname = "/", search = "", systemSettings = false, rememberedWifiHost, requestError, requestPayload, interceptReply } = {}) {
+function mountDashboard({ native = true, bleConnected = false, storage = new Map(), pathname = "/", search = "", systemSettings = false, rememberedWifiHost, requestError, requestPayload, interceptReply, instrumentMarket = false } = {}) {
   const calls = [];
   const settingsOpened = [];
+  const marketOpened = [];
   let connectBleCalls = 0;
   let now = Date.now();
   const Clock = class extends Date { static now() { return now; } };
   const slots = [];
   const effects = [];
   const intervals = new Map();
-  const document = Object.assign(new EventTarget(), { hidden: false, documentElement: {} });
+  const document = Object.assign(new EventTarget(), { hidden: false, documentElement: { dataset: { theme: "dark" } } });
   let cursor = 0;
   const hooks = {
     useEffect(effect, deps) {
@@ -74,6 +75,7 @@ function mountDashboard({ native = true, bleConnected = false, storage = new Map
       bleConnected: () => bleConnected,
       connectBle: () => { connectBleCalls++; },
       openConnectionSettings: systemSettings ? kind => settingsOpened.push(kind) : undefined,
+      openInstrumentMarket: instrumentMarket ? (...args) => marketOpened.push(args) : undefined,
       getRememberedWifiHost: rememberedWifiHost === undefined ? undefined : () => rememberedWifiHost,
       request(id, method, path, body, host) {
         const call = { method, path, host };
@@ -99,7 +101,8 @@ function mountDashboard({ native = true, bleConnected = false, storage = new Map
     "./ride-data": { useRideData: () => ({}) },
   };
   const exports = {};
-  loadApp(id => modules[id] ?? Stub, exports, window, document, Clock);
+  const getComputedStyle = () => ({ getPropertyValue: token => token === "--md-sys-color-primary" ? "#123456" : "" });
+  loadApp(id => modules[id] ?? Stub, exports, window, document, Clock, getComputedStyle);
   function render() {
     cursor = 0;
     effects.length = 0;
@@ -111,6 +114,7 @@ function mountDashboard({ native = true, bleConnected = false, storage = new Map
   return {
     calls,
     settingsOpened,
+    marketOpened,
     closeConnectionSettings() { window.bmsConnectionSettingsClosed(); },
     firstRender,
     render,
@@ -436,5 +440,55 @@ test("a blank address from 0.4.9 reuses the native Wi-Fi address", async () => {
   assertIndicator(dashboard.render(), "Wi-Fi", true);
   assert.equal(controls(dashboard.render()).http, true);
   assert.ok(dashboard.calls.length > 0 && dashboard.calls.every(call => call.host === lan));
+  dashboard.unmount();
+});
+
+
+const marketCard = tree => findNode(tree, node => node.props["aria-labelledby"] === "settings-instrument-title");
+const openMarket = tree => findNode(marketCard(tree), node => node.type === "button").props.onClick();
+
+test("instrument card is visible only with the native market bridge", () => {
+  const browser = mountDashboard({ native: false });
+  const oldApp = mountDashboard();
+  const newApp = mountDashboard({ instrumentMarket: true });
+  assert.equal(marketCard(browser.firstRender), undefined);
+  assert.equal(marketCard(oldApp.firstRender), undefined);
+  assert.ok(marketCard(newApp.firstRender));
+  for (const dashboard of [browser, oldApp, newApp]) dashboard.unmount();
+});
+
+test("instrument market receives only the currently selected and verified Wi-Fi address", async () => {
+  const address = "http://192.168.4.1:8080";
+  let wifiOffline = false;
+  const dashboard = mountDashboard({
+    instrumentMarket: true,
+    bleConnected: true,
+    rememberedWifiHost: address,
+    requestError: ({ path, host }) => wifiOffline && path === "/api/status" && host === address ? "offline" : undefined,
+  });
+  await settle(dashboard);
+  assert.ok(statusCalls(dashboard).some(call => call.host === address));
+  const bleTree = dashboard.render();
+  assertIndicator(bleTree, bluetooth, true);
+  openMarket(bleTree);
+  dashboard.setVisible(false);
+  dashboard.setVisible(true);
+  connectionForm(dashboard.render()).props.onSubmit({ preventDefault() {} });
+  await settle(dashboard);
+  const wifiTree = dashboard.render();
+  assertIndicator(wifiTree, "Wi-Fi", true);
+  openMarket(wifiTree);
+  wifiOffline = true;
+  dashboard.setVisible(false);
+  dashboard.setVisible(true);
+  await settle(dashboard);
+  const offlineTree = dashboard.render();
+  assertIndicator(offlineTree, "Wi-Fi", false);
+  openMarket(offlineTree);
+  assert.deepEqual(dashboard.marketOpened.map(([host, language, dark, colors]) => [host, language, dark, JSON.parse(colors).primary]), [
+    ["", "zh", true, "#123456"],
+    ["192.168.4.1:8080", "zh", true, "#123456"],
+    ["", "zh", true, "#123456"],
+  ]);
   dashboard.unmount();
 });
