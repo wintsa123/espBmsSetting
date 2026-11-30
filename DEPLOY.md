@@ -47,11 +47,11 @@ Cloudflare 使用本域名；GitHub 使用独立 `updates` 分支的 Raw 地址�
 - **APK-only 发布**。ESP 仓先验证 APK 签名，再在 `wintsa123/esp32BMSGPS` 的 `android-vX.Y.Z` GitHub Release 上传 `two-wheel-control.apk` 和 `apk-latest.json`。然后向本仓库发送 `repository_dispatch`，事件类型为 `android-release`，`client_payload` 为 `{"tag":"android-vX.Y.Z"}`。生产任务按固定仓库和资产名下载，核对版本名、版本号、分发路径、字节数和 SHA-256，再用 `apksigner` 验证已发布 App 的签名证书指纹。`updates/.publication.json` 提供已发布的网页源码提交，供 Wrangler 读取匹配的 Worker 和配置。首次使用需先发一个网页标签来记录该提交。APK 发布原样复用 `updates` 的网页、固件和签名 OTA，保留其他版本的 APK 文件，并更新 `/apk/两轮智控.apk` 兼容路径。Android 构建读取 `updates` 时可排除 `.publication.json`，直接使用保留原序列的 `web-update.json`。
 - **串行与恢复**。两种发布共用 `web-production` 队列。任务先将唯一的产物提交到 `production-staging`，再将同一份分发文件部署到 Cloudflare 并推进 GitHub `updates`。`.publication.json` 仅用于 GitHub 分支记录。跨服务发布可能短暂出现版本差异；Cloudflare 或 GitHub 任一步失败后，重跑同一条 `Publish production`，流程复用暂存提交，直到两个渠道都完成。其他发布会等待当前任务退出，若发现前次失败留下的暂存提交则退出并提示补齐。保持 `production-staging` 与 `updates` 由这条流程独占写入。
 
-首次配置 GitHub 时，应创建 `production` 环境，将部署分支限定为 `main`，并用标签规则集限制 `web-v*` 的创建、更新和删除权限。生产环境使用以下凭证和配置。
+首次配置 GitHub 时，应创建 `web-production` 环境，将部署分支限定为 `main`，并用标签规则集限制 `web-v*` 的创建、更新和删除权限。生产环境使用以下凭证和配置。
 
 - `CLOUDFLARE_API_TOKEN` 使用目标账户的 Workers 部署权限，并允许管理 `fuckbms.com` 上 `wrangler.jsonc` 声明的自定义域名路由。`CLOUDFLARE_ACCOUNT_ID` 指定同一 Cloudflare 账户。Worker 已有的运行时密钥继续由 Cloudflare 持有。
 - `WEB_SIGNING_KEY` 保存与目前 Android 信任公钥匹配的 PEM 私钥。网页发布使用此密钥签名。APK-only 发布可以直接使用两个已签名的网页清单。私钥保存在 GitHub 环境密钥中。
-- `WEB_OTA_MIN_APP_VERSION_CODE` 可作为 `production` 环境变量显式调整兼容范围，值不得超过当前已发布 APK 的 `versionCode`。
+- `WEB_OTA_MIN_APP_VERSION_CODE` 可作为 `web-production` 环境变量显式调整兼容范围，值不得超过当前已发布 APK 的 `versionCode`。
 - `VITE_TIANDITU_BROWSER_TK` 是网页构建时使用的浏览器 Key。生产域名须在天地图控制台获准使用该 Key。
 - 生产任务用 Web 仓的 `GITHUB_TOKEN` 同步 `production-staging` 与 `updates`。仓库规则需允许该工作流用快进推送这两个分支。ESP 仓使用具备 Web 仓 `Contents: write` 权限的 GitHub App 安装令牌或细粒度 PAT 发送跨仓库 dispatch，凭证放在 ESP 仓。
 
