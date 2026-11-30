@@ -32,6 +32,7 @@ VERSION = r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})"
 SHA = r"[0-9a-f]{40}"
 MAX_INTEGER = (1 << 53) - 1
 PUBLISH_TOKEN = os.environ.pop("PUBLISH_TOKEN", "")
+RELEASE_INDEX_TOKEN = os.environ.pop("RELEASE_INDEX_TOKEN", "")
 
 
 def require(condition, message):
@@ -122,6 +123,8 @@ def public_android_releases():
     while True:
         url = f"https://api.github.com/repos/{ANDROID_REPO}/releases?per_page=100&page={page}"
         request = Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "espBmsSetting-production"})
+        if RELEASE_INDEX_TOKEN:
+            request.add_unredirected_header("Authorization", f"Bearer {RELEASE_INDEX_TOKEN}")
         with urlopen(request, timeout=30) as response:
             releases = json.load(response)
         require(isinstance(releases, list), "Invalid public Android Release index")
@@ -209,7 +212,7 @@ def publication(directory):
 
 def release_request():
     event_name = os.environ["GITHUB_EVENT_NAME"]
-    if event_name == "schedule":
+    if event_name in ("schedule", "workflow_dispatch"):
         return "android", None, None
     event = read_json(Path(os.environ["GITHUB_EVENT_PATH"]))
     if event_name == "repository_dispatch":
