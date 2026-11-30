@@ -45,10 +45,17 @@ jobs:
       - name: Ensure APK signature verifier is available
         if: github.event_name == 'repository_dispatch' || steps.schedule-ready.outputs.enabled == 'true'
         run: |
-          if [[ ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]]; then
-            sdkmanager 'build-tools;35.0.0'
+          sdk_root="${ANDROID_HOME:?Android SDK is missing from the runner}"
+          cmdline_tools="$sdk_root/cmdline-tools/latest/bin"
+          apksigner="$sdk_root/build-tools/35.0.0/apksigner"
+          if [[ ! -x "$cmdline_tools/apkanalyzer" ]]; then
+            echo "::error::apkanalyzer is missing from $cmdline_tools"
+            exit 1
           fi
-          test -x "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
+          if [[ ! -x "$apksigner" ]]; then
+            "$cmdline_tools/sdkmanager" --sdk_root="$sdk_root" 'build-tools;35.0.0'
+          fi
+          test -x "$apksigner"
       - name: Validate release and select source
         id: plan
         if: github.event_name != 'schedule' || steps.schedule-ready.outputs.enabled == 'true'
