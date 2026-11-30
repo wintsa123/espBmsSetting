@@ -60,3 +60,22 @@ test("proxy does not expose redirects or provider error bodies", async () => {
     assert.equal(await response.text(), "");
   }
 });
+
+
+test("legacy and v2 signed OTA indexes bypass the asset server's HTML redirects", async () => {
+  const exports = {};
+  const paths = [];
+  loadWorker(exports, async () => { throw new Error("unexpected upstream request"); });
+  const env = { ASSETS: { fetch: async request => {
+    const { pathname } = new URL(request.url);
+    paths.push(pathname);
+    return pathname.endsWith("/") ? new Response("signed bytes") : Response.redirect("https://example.test/", 308);
+  } } };
+  for (const base of ["/web/web-19/", "/web/v2/web-19/"]) {
+    const response = await exports.default.fetch(request(`${base}index.html`), env);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("Cache-Control"), "no-transform");
+    assert.equal(await response.text(), "signed bytes");
+  }
+  assert.deepEqual(paths, ["/web/web-19/", "/web/v2/web-19/"]);
+});

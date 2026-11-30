@@ -1,5 +1,7 @@
+import base64
 from contextlib import contextmanager
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -23,56 +25,97 @@ class PublicationTest(unittest.TestCase):
         self.download.mkdir()
         self.old_apk = self.apk_dir / "two-wheel-control-16.apk"
         self.old_apk.write_bytes(b"published APK")
-        (self.apk_dir / publish.LEGACY_APK).write_bytes(b"published APK")
+        self.legacy_alias = self.apk_dir / "\u4e24\u8f6e\u667a\u63a7.apk"
+        self.legacy_alias.write_bytes(b"published APK")
         publish.write_json(self.apk_dir / "latest.json", {"versionCode": 16, "versionName": "0.4.12"})
         self.new_data = b"incoming APK"
         (self.download / "two-wheel-control.apk").write_bytes(self.new_data)
-        self.manifest = {"versionCode": 17, "versionName": "0.4.13", "url": "/apk/two-wheel-control-17.apk",
+        self.manifest = {"versionCode": 17, "versionName": "0.4.13", "url": "/apk/v2/two-wheel-control-17.apk",
                          "size": len(self.new_data), "sha256": hashlib.sha256(self.new_data).hexdigest()}
 
     def download_manifest(self, **changes):
         publish.write_json(self.download / "apk-latest.json", {**self.manifest, **changes})
 
+    @patch.object(publish, "verify_apk_identity")
     @patch.object(publish, "verify_apk_signature")
-    def test_new_apk_keeps_previous_version_and_refreshes_legacy_alias(self, verify_signature):
+    def test_new_apk_changes_only_v2_paths(self, verify_signature, verify_identity):
         self.download_manifest()
+        old_files = {path: path.read_bytes() for path in self.apk_dir.iterdir()}
         publish.install_apk(self.dist, self.download, "android-v0.4.13")
-        verify_signature.assert_called_once_with(self.download / "two-wheel-control.apk")
-        self.assertEqual(self.old_apk.read_bytes(), b"published APK")
-        self.assertEqual((self.apk_dir / "two-wheel-control-17.apk").read_bytes(), self.new_data)
-        self.assertEqual((self.apk_dir / publish.LEGACY_APK).read_bytes(), self.new_data)
-        self.assertEqual(publish.read_json(self.apk_dir / "latest.json"), self.manifest)
+        asset = self.download / "two-wheel-control.apk"
+        verify_signature.assert_called_once_with(asset)
+        verify_identity.assert_called_once_with(asset, self.manifest)
+        self.assertTrue(all(path.read_bytes() == data for path, data in old_files.items()))
+        self.assertEqual((self.apk_dir / "v2/two-wheel-control-17.apk").read_bytes(), self.new_data)
+        self.assertEqual(publish.read_json(self.apk_dir / "v2/latest.json"), self.manifest)
 
     def test_refuses_rollback_by_code_or_version(self):
+        latest = self.apk_dir / "v2/latest.json"
+        latest.parent.mkdir()
+        publish.write_json(latest, {"versionCode": 19, "versionName": "0.4.15"})
         for changes, tag in (({"versionCode": 15}, "android-v0.4.13"),
-                             ({"versionCode": 16}, "android-v0.4.13"),
-                             ({"versionName": "0.4.11"}, "android-v0.4.11")):
+                             ({"versionCode": 19, "versionName": "0.4.16"}, "android-v0.4.16"),
+                             ({"versionCode": 20, "versionName": "0.4.14"}, "android-v0.4.14")):
             with self.subTest(changes=changes):
                 self.download_manifest(**changes)
-                with self.assertRaisesRegex(ValueError, "advance both"):
+                with self.assertRaisesRegex(ValueError, "advance both|at least 17"):
                     publish.install_apk(self.dist, self.download, tag)
-        self.assertEqual((self.apk_dir / publish.LEGACY_APK).read_bytes(), b"published APK")
+        self.assertEqual(publish.read_json(latest)["versionCode"], 19)
 
     def test_rejects_tag_mismatch_noncanonical_url_and_wrong_binary(self):
-        fixture = (({"versionName": "0.4.14"}, "tag"), ({"url": "https://example.com/app.apk"}, "canonical"),
+        fixture = (({"versionName": "0.4.14"}, "tag"), ({"url": "/apk/two-wheel-control-17.apk"}, "canonical"),
                    ({"size": 0}, "size"), ({"sha256": "0" * 64}, "SHA-256"))
         for change, message in fixture:
             with self.subTest(change=change):
                 self.download_manifest(**change)
                 with self.assertRaisesRegex(ValueError, message):
                     publish.install_apk(self.dist, self.download, "android-v0.4.13")
-        self.assertFalse((self.apk_dir / "two-wheel-control-17.apk").exists())
+        self.assertFalse((self.apk_dir / "v2").exists())
 
-    @patch.object(publish.subprocess, "check_output")
-    def test_verifies_pinned_apk_signer(self, apksigner):
+    @patch.object(publish.subprocess, "run")
+    def test_verifies_pinned_apk_signer_and_binary_package(self, run):
         asset = self.download / "two-wheel-control.apk"
+        cert = "3a50bbafda188f7ff10afcf132f532c558e2a4af7b38443dfb18d73c22bcd1e9"
         with patch.dict(os.environ, {"ANDROID_HOME": str(self.root)}):
-            apksigner.return_value = f"Signer #1 certificate SHA-256 digest: {publish.PRODUCTION_APK_CERT}\n"
+            run.return_value = subprocess.CompletedProcess([], 0, f"Signer #1 certificate SHA-256 digest: {cert}\n")
             publish.verify_apk_signature(asset)
-            self.assertEqual(apksigner.call_args.args[0][1:], ["verify", "--print-certs", str(asset)])
-            apksigner.return_value = f"Signer #1 certificate SHA-256 digest: {'1' * 64}\n"
+            self.assertEqual(run.call_args.args[0][1:], ["verify", "--print-certs", str(asset)])
+            run.return_value = subprocess.CompletedProcess([], 0, f"Signer #1 certificate SHA-256 digest: {'1' * 64}\n")
             with self.assertRaisesRegex(ValueError, "signer"):
                 publish.verify_apk_signature(asset)
+            run.return_value = subprocess.CompletedProcess([], 0, "com.fuckingbms.cast.v2 17 0.4.13\n")
+            publish.verify_apk_identity(asset, self.manifest)
+            self.assertEqual(run.call_args.args[0][1:], ["apk", "summary", str(asset)])
+            run.return_value = subprocess.CompletedProcess([], 0, "com.fuckingbms.cast 17 0.4.13\n")
+            with self.assertRaisesRegex(ValueError, "package name"):
+                publish.verify_apk_identity(asset, self.manifest)
+
+    @patch.object(publish, "verify_apk_identity")
+    @patch.object(publish, "verify_apk_signature")
+    def test_schedule_picks_highest_eligible_verified_public_release(self, verify_signature, _verify_identity):
+        latest = self.apk_dir / "v2/latest.json"
+        latest.parent.mkdir()
+        publish.write_json(latest, {"versionCode": 17, "versionName": "0.4.13"})
+
+        def release(version, **fields):
+            return {"tag_name": f"android-v{version}", "published_at": "2026-11-30T12:00:00Z",
+                    "draft": False, "prerelease": False,
+                    "assets": [{"name": name, "state": "uploaded"} for name in publish.ANDROID_ASSETS], **fields}
+
+        def download(_root, tag):
+            version = tag.removeprefix("android-v")
+            code = {"0.4.14": 18, "0.4.15": 19, "0.4.16": 17}[version]
+            self.download_manifest(versionCode=code, versionName=version, url=f"/apk/v2/two-wheel-control-{code}.apk")
+            return self.download
+
+        verify_signature.side_effect = [ValueError("bad signer"), None]
+        releases = [release("0.4.14"), release("0.4.20", prerelease=True), release("0.4.21", draft=True),
+                    release("0.4.22", assets=[]), release("0.4.16"), release("0.4.15"), release("0.4.12")]
+        with patch.object(publish, "public_android_releases", return_value=releases), \
+                patch.object(publish, "download_android", side_effect=download) as download_mock:
+            self.assertEqual(publish.select_android_release(self.root, self.dist), "android-v0.4.14")
+            self.assertEqual([call.args[1] for call in download_mock.call_args_list],
+                             ["android-v0.4.16", "android-v0.4.15", "android-v0.4.14"])
 
     def test_web_source_is_required_for_apk_and_web_versions_advance(self):
         with self.assertRaisesRegex(ValueError, "Publish a web-vX.Y.Z tag first"):
@@ -84,14 +127,73 @@ class PublicationTest(unittest.TestCase):
             publish.source_for_release("web", "web-v1.2.2", "2" * 40, metadata)
         self.assertEqual(publish.source_for_release("web", "web-v1.3.0", "2" * 40, metadata), "2" * 40)
 
-    def test_web_ota_keeps_published_compatibility_by_default(self):
-        previous = {name: {"minAppVersionCode": 8} for name in ("cf", "github")}
-        self.assertEqual(publish.ota_min_app_code(previous, 16, ""), 8)
-        self.assertEqual(publish.ota_min_app_code(previous, 16, "12"), 12)
-        with self.assertRaisesRegex(ValueError, "cannot exceed"):
-            publish.ota_min_app_code(previous, 16, "17")
-        with self.assertRaisesRegex(ValueError, "disagree"):
-            publish.ota_min_app_code({**previous, "github": {"minAppVersionCode": 16}}, 16, "")
+    @unittest.skipUnless(shutil.which("openssl"), "OpenSSL is required for signing fixtures")
+    def test_first_v2_ota_preserves_legacy_and_next_verifies_both_v2_signatures(self):
+        previous = self.dist / "web"
+        previous.mkdir()
+        legacy_paths = [previous / f"manifest-{name}.json" for name in publish.MIRRORS]
+        for path in legacy_paths:
+            path.write_bytes(b"legacy signed envelope")
+        publish.write_json(self.dist / "web-update.json", {"sequence": 18})
+        (self.dist / "index.html").write_bytes(b"old website")
+        candidate = self.root / "candidate"
+        shutil.copytree(self.dist, candidate)
+        (candidate / "instrument-themes").mkdir()
+        (candidate / "instrument-themes/catalog.json").write_bytes(b"published separately")
+        publish.write_json(candidate / "web-update.json", {"sequence": 19, "version": "first-v2"})
+        key = self.root / "fixture.pem"
+        subprocess.run(["openssl", "genpkey", "-algorithm", "RSA", "-out", str(key)], capture_output=True, check=True)
+        public = subprocess.check_output(["openssl", "pkey", "-in", str(key), "-pubout", "-outform", "DER"])
+        config = {"manifestUrls": {name: f"{base}/web/v2/manifest-{name}.json" for name, base in publish.MIRRORS.items()},
+                  "publicKey": base64.b64encode(public).decode(), "bundledSequence": 17}
+        real_run = subprocess.run
+        calls = []
+
+        def run_packaging(command, **kwargs):
+            if not command[1].endswith("package-web-update.py"):
+                return real_run(command, **kwargs)
+            options = dict(zip(command[2::2], command[3::2]))
+            calls.append(options)
+            signed_dist = Path(options["--dist"])
+            self.assertFalse((signed_dist / "web").exists())
+            self.assertFalse((signed_dist / "instrument-themes").exists())
+            self.assertTrue((signed_dist / "index.html").exists())
+            sequence = int(options["--sequence"])
+            payload = json.dumps({"sequence": sequence, "minAppVersionCode": int(options["--min-app-version-code"]),
+                                  "files": [{"url": f'{options["--base-url"]}/web-{sequence}/index.html'}]})
+            signed = real_run(["openssl", "dgst", "-sha256", "-sign", options["--key"]], input=payload.encode(),
+                              capture_output=True, check=True)
+            output = Path(options["--output"])
+            resource = output / f"web-{sequence}/index.html"
+            resource.parent.mkdir(parents=True)
+            shutil.copyfile(signed_dist / "index.html", resource)
+            publish.write_json(output / "manifest.json", {"payload": payload, "signature": base64.b64encode(signed.stdout).decode()})
+
+        def sign(sequence, destination):
+            with patch.object(publish, "trust_config", return_value=config), \
+                    patch.object(publish.subprocess, "run", side_effect=run_packaging), \
+                    patch.dict(os.environ, {"WEB_SIGNING_KEY": key.read_text()}):
+                publish.sign_web(self.root, {"sequence": sequence}, destination)
+
+        sign(19, candidate)
+        self.assertEqual([call["--min-app-version-code"] for call in calls], ["17", "17"])
+        self.assertEqual({call["--base-url"] for call in calls}, {f"{base}/web/v2" for base in publish.MIRRORS.values()})
+        for path in legacy_paths:
+            self.assertEqual((candidate / "web" / path.name).read_bytes(), path.read_bytes())
+        self.assertEqual((candidate / "web/v2/web-19/index.html").read_bytes(), b"old website")
+        shutil.copytree(candidate, self.dist, dirs_exist_ok=True)
+        self.assertEqual(publish.published_web(self.dist), 19)
+        publish.write_json(candidate / "web-update.json", {"sequence": 20, "version": "next-v2"})
+        sign(20, candidate)
+        self.assertTrue((candidate / "web/v2/web-19/index.html").exists())
+        wrong = self.dist / "web/v2/manifest-github.json"
+        envelope = publish.read_json(wrong)
+        publish.write_json(wrong, {**envelope, "signature": "YmFk"})
+        with self.assertRaisesRegex(ValueError, "Existing github v2 OTA"):
+            sign(20, candidate)
+        wrong.unlink()
+        with self.assertRaisesRegex(ValueError, "pair is incomplete"):
+            sign(20, candidate)
 
     def test_web_trigger_checks_the_annotated_tag_and_exports_its_trusted_main_source(self):
         control = self.root / "control"
@@ -131,8 +233,9 @@ class PublicationTest(unittest.TestCase):
                 self.assertEqual(publish.read_state(work)["source"], source)
                 self.assertEqual(output.read_text().splitlines(), ["deploy=true", "build_web=true"])
 
+    @patch.object(publish, "verify_apk_identity")
     @patch.object(publish, "verify_apk_signature")
-    def test_apk_stage_reuses_dist_and_resumes_same_commit_after_cloudflare_failure(self, verify_signature):
+    def test_apk_stage_reuses_dist_and_resumes_same_commit_after_cloudflare_failure(self, verify_signature, _verify_identity):
         self.download_manifest()
         control = self.root / "control"
         remote = self.root / "remote.git"
@@ -161,7 +264,7 @@ class PublicationTest(unittest.TestCase):
             base = publish.record_candidate(self.root, self.dist, {"base": source, "tag": "web-v1.0.0"})
             (self.root / "publication-index").unlink()
             publish.git("remote", "add", "origin", str(remote))
-            publish.git("push", "origin", f"{base}:{publish.UPDATES}")
+            publish.git("push", "origin", f"{base}:{publish.UPDATES}", f"{source}:refs/heads/main")
             state = {"kind": "android", "tag": "android-v0.4.13", "base": base, "staged": None,
                      "source": source, "pending": False}
             publish.write_json(self.root / "state.json", state)
@@ -175,16 +278,22 @@ class PublicationTest(unittest.TestCase):
             dist = worker / "dist"
             before = {path.relative_to(dist): path.read_bytes() for path in dist.rglob("*") if path.is_file()}
             for name in ("web-update.json", "index.html", "assets/index.js", "assets/index.css",
-                         "firmware/firmware.json", "web/manifest-cf.json", "web/manifest-github.json"):
+                         "firmware/firmware.json", "web/manifest-cf.json", "web/manifest-github.json",
+                         "apk/latest.json", "apk/two-wheel-control-16.apk"):
                 self.assertEqual(before[Path(name)], (self.dist / name).read_bytes())
             self.assertFalse((dist / publish.METADATA).exists())
-            shutil.rmtree(dist)
-            publish.write_json(self.root / "state.json", {**state, "pending": True, "staged": initial["commit"]})
-            with patch.object(publish, "download_android") as download:
-                publish.stage(self.root)
-            download.assert_not_called()
-            self.assertEqual({path.relative_to(dist): path.read_bytes() for path in dist.rglob("*") if path.is_file()}, before)
-            publish.publish(self.root)
+            resumed = self.root / "resumed"
+            with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "schedule", "GITHUB_OUTPUT": str(self.root / "schedule-output")}), \
+                    patch.object(publish, "select_android_release") as select, \
+                    patch.object(publish, "download_android") as download:
+                publish.plan(resumed)
+                self.assertTrue(publish.read_state(resumed)["pending"])
+                publish.stage(resumed)
+                select.assert_not_called()
+                download.assert_not_called()
+            resumed_dist = resumed / "worker/dist"
+            self.assertEqual({path.relative_to(resumed_dist): path.read_bytes() for path in resumed_dist.rglob("*") if path.is_file()}, before)
+            publish.publish(resumed)
             self.assertEqual(publish.remote_ref(publish.UPDATES), initial["commit"])
 
 

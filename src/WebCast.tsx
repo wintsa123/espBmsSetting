@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { startPanelStream, streamError, type DeviceRequest } from "./panel-stream";
+import { fetchApkRelease } from "./update-source";
 
 type CastSettings = { resolution: "auto" | "native" | "reduced"; fps: number; bitrateKbps: number };
 type CastCapabilities = {
@@ -30,11 +31,12 @@ function availableLevels(levels: number[], max: number, saved: number) {
     .filter(level => level > 0).sort((a, b) => a - b);
 }
 
-export default function WebCast({ zh, origin, request, appLink }: {
-  zh: boolean; origin: string; request: DeviceRequest; appLink: string;
+export default function WebCast({ zh, origin, request, appLink, applicationId }: {
+  zh: boolean; origin: string; request: DeviceRequest; appLink: string; applicationId?: string;
 }) {
   const [state, setState] = useState<"idle" | "starting" | "active">("idle");
   const [message, setMessage] = useState("");
+  const [findingApk, setFindingApk] = useState(false);
   const [settings, setSettings] = useState(loadCastSettings);
   const [capabilities, setCapabilities] = useState<CastCapabilities | null>(null);
   const [capabilityState, setCapabilityState] = useState<"loading" | "ready" | "unavailable">("loading");
@@ -44,6 +46,18 @@ export default function WebCast({ zh, origin, request, appLink }: {
   const native = window.BmsNative;
   const nativeCast = !!(native?.startCast && native.stopCast && native.getCastState);
   const supported = nativeCast || typeof navigator.mediaDevices?.getDisplayMedia === "function";
+  const downloadApk = async () => {
+    setFindingApk(true);
+    setMessage("");
+    try {
+      const release = await fetchApkRelease("cf", !!native, applicationId);
+      window.location.assign(release.url);
+    } catch {
+      setMessage(zh ? "无法读取 Android 下载地址，请重试。" : "Could not find the Android installer. Retry.");
+    } finally {
+      setFindingApk(false);
+    }
+  };
   const configurable = nativeCast && !!(native?.getCastCapabilities && native.startCastConfigured);
   const resizeSupported = !!capabilities?.orientations.length && capabilities.orientations.every(item => item.reducedWidth && item.reducedHeight);
   const resolution = capabilities && settings.resolution === "reduced" && !resizeSupported ? "auto" : settings.resolution;
@@ -196,6 +210,6 @@ export default function WebCast({ zh, origin, request, appLink }: {
       : <button type="button" className="btn tonal" onClick={() => stop()}>{zh ? "结束投屏" : "Stop casting"}</button>}
     <p className="card-sub" role="status" hidden={state === "idle" && !message}>{state === "starting" ? (zh ? "等待屏幕授权和面板连接…" : "Waiting for screen permission and the panel…") : state === "active" ? (zh ? "正在向面板投屏" : "Casting to the panel") : message}</p>
     {!native && state === "idle" && <a className="btn tonal web-feature-app" href={appLink}>{zh ? "打开 Android 投屏" : "Open Android casting"}</a>}
-    {!supported && <a className="web-feature-app" href="/apk/两轮智控.apk" download>{zh ? "下载 Android App" : "Download the Android app"}</a>}
+    {!supported && <button type="button" className="btn tonal web-feature-app" disabled={findingApk} onClick={() => void downloadApk()}>{zh ? "下载 Android App" : "Download the Android app"}</button>}
   </section>;
 }

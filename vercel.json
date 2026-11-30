@@ -6,7 +6,7 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/(.*)",
+      "source": "/((?!apk/v2/|web/v2/).*)",
       "destination": "/index.html"
     }
   ],
@@ -77,6 +77,10 @@
           "value": "no-store"
         }
       ]
+    },
+    {
+      "source": "/apk/v2/latest.json",
+      "headers": [{ "key": "Cache-Control", "value": "no-store" }]
     },
     {
       "source": "/firmware/firmware.json",

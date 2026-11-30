@@ -12,18 +12,24 @@ import sys
 import tempfile
 import time
 import zipfile
+from urllib.request import Request, urlopen
 
 CF = "https://fuckbms.com"
 MIRROR = "https://raw.githubusercontent.com/wintsa123/espBmsSetting/updates"
-ANDROID = "https://github.com/wintsa123/esp32BMSGPS/releases/download"
+ANDROID_REPO = "wintsa123/esp32BMSGPS"
+ANDROID = f"https://github.com/{ANDROID_REPO}/releases/download"
+ANDROID_ASSETS = {"apk-latest.json": 65536, "two-wheel-control.apk": 25 * 1024 * 1024}
 UPDATES = "refs/heads/updates"
 STAGING = "refs/heads/production-staging"
 METADATA = ".publication.json"
-PRODUCTION_APK_CERT = "37434561c3217e5ff43ae6a705dd17679cbd8918a3795dc05d41229ae369d05e"
-LEGACY_APK = "两轮智控.apk"
+PRODUCTION_APK_CERT = "3a50bbafda188f7ff10afcf132f532c558e2a4af7b38443dfb18d73c22bcd1e9"
+APPLICATION_ID = "com.fuckingbms.cast.v2"
+APK_CHANNEL = "apk/v2"
+WEB_CHANNEL = "web/v2"
+MIN_APP_CODE = 17
+MIRRORS = {"cf": CF, "github": MIRROR}
 VERSION = r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})"
 SHA = r"[0-9a-f]{40}"
-MAX_ASSET = 25 * 1024 * 1024
 MAX_INTEGER = (1 << 53) - 1
 PUBLISH_TOKEN = os.environ.pop("PUBLISH_TOKEN", "")
 
@@ -66,31 +72,89 @@ def apk_identity(manifest):
 
 def verify_apk_signature(asset):
     tool = Path(os.environ["ANDROID_HOME"]) / "build-tools/35.0.0/apksigner"
-    details = subprocess.check_output([str(tool), "verify", "--print-certs", str(asset)], text=True)
-    signers = re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([0-9a-f]{64})$", details, re.MULTILINE)
-    require(signers == [PRODUCTION_APK_CERT], "APK signer does not match the current production certificate")
+    result = subprocess.run([str(tool), "verify", "--print-certs", str(asset)], text=True, capture_output=True, check=False)
+    signers = re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([0-9a-f]{64})$", result.stdout, re.MULTILINE)
+    require(result.returncode == 0 and signers == [PRODUCTION_APK_CERT], "APK signer does not match the v2 production certificate")
 
 
-def install_apk(dist, download, tag):
+def verify_apk_identity(asset, manifest):
+    analyzer = Path(os.environ["ANDROID_HOME"]) / "cmdline-tools/latest/bin/apkanalyzer"
+    result = subprocess.run([str(analyzer), "apk", "summary", str(asset)], text=True, capture_output=True, check=False)
+    expected = [APPLICATION_ID, str(manifest["versionCode"]), manifest["versionName"]]
+    require(result.returncode == 0 and result.stdout.split() == expected,
+            "APK package name or embedded version does not match v2 distribution")
+
+
+def validate_apk(dist, download, tag):
     manifest = read_json(download / "apk-latest.json")
-    old_code, old_version = apk_identity(read_json(dist / "apk/latest.json"))
+    latest = dist / APK_CHANNEL / "latest.json"
     code, version = apk_identity(manifest)
     require(manifest["versionName"] == tag_version(tag, "android"), "APK manifest version does not match its release tag")
-    require(code > old_code and version > old_version, "APK release must advance both versionCode and versionName")
+    require(code >= MIN_APP_CODE, f"APK versionCode must be at least {MIN_APP_CODE}")
+    if latest.exists():
+        old_code, old_version = apk_identity(read_json(latest))
+        require(code > old_code and version > old_version, "APK release must advance both versionCode and versionName")
     filename = f"two-wheel-control-{code}.apk"
-    require(manifest["url"] == f"/apk/{filename}", "APK manifest must use the canonical versioned path")
+    require(manifest["url"] == f"/{APK_CHANNEL}/{filename}", "APK manifest must use the canonical v2 path")
     asset = download / "two-wheel-control.apk"
     size = manifest["size"]
-    require(positive_integer(size) and size == asset.stat().st_size <= MAX_ASSET, "APK size does not match the manifest or Workers limit")
+    require(positive_integer(size) and size == asset.stat().st_size <= ANDROID_ASSETS[asset.name],
+            "APK size does not match the manifest or Workers limit")
     with asset.open("rb") as binary:
         digest = hashlib.file_digest(binary, "sha256").hexdigest()
     require(manifest["sha256"] == digest, "APK SHA-256 does not match the manifest")
-    versioned = dist / "apk" / filename
-    require(not versioned.exists(), "Versioned APK path already exists")
+    require(not (latest.parent / filename).exists(), "Versioned APK path already exists")
     verify_apk_signature(asset)
-    shutil.copyfile(asset, versioned)
-    shutil.copyfile(asset, dist / "apk" / LEGACY_APK)
-    write_json(dist / "apk/latest.json", manifest)
+    verify_apk_identity(asset, manifest)
+    return manifest, asset, filename
+
+
+def install_apk(dist, download, tag):
+    manifest, asset, filename = validate_apk(dist, download, tag)
+    destination = dist / APK_CHANNEL
+    destination.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(asset, destination / filename)
+    write_json(destination / "latest.json", manifest)
+
+
+def public_android_releases():
+    page = 1
+    while True:
+        url = f"https://api.github.com/repos/{ANDROID_REPO}/releases?per_page=100&page={page}"
+        request = Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "espBmsSetting-production"})
+        with urlopen(request, timeout=30) as response:
+            releases = json.load(response)
+        require(isinstance(releases, list), "Invalid public Android Release index")
+        yield from releases
+        if len(releases) < 100:
+            return
+        page += 1
+
+
+def select_android_release(root, current):
+    latest = current / APK_CHANNEL / "latest.json"
+    old_version = apk_identity(read_json(latest))[1] if latest.exists() else None
+    candidates = []
+    for release in public_android_releases():
+        tag = release.get("tag_name", "")
+        if (not isinstance(tag, str) or release.get("draft") or release.get("prerelease") or not release.get("published_at")
+                or not re.fullmatch(f"android-v{VERSION}", tag)):
+            continue
+        uploaded = {asset["name"] for asset in release["assets"] if asset.get("state") == "uploaded"}
+        if not ANDROID_ASSETS.keys() <= uploaded:
+            continue
+        version = version_tuple(tag_version(tag, "android"))
+        if old_version is None or version > old_version:
+            candidates.append((version, tag))
+    for _, tag in sorted(candidates, reverse=True):
+        download = download_android(root, tag)
+        try:
+            validate_apk(current, download, tag)
+        except (KeyError, ValueError, TypeError) as error:
+            print(f"Skipping {tag}: {error}")
+        else:
+            return tag
+    return None
 
 
 def source_for_release(kind, tag, target, metadata):
@@ -144,8 +208,11 @@ def publication(directory):
 
 
 def release_request():
+    event_name = os.environ["GITHUB_EVENT_NAME"]
+    if event_name == "schedule":
+        return "android", None, None
     event = read_json(Path(os.environ["GITHUB_EVENT_PATH"]))
-    if os.environ["GITHUB_EVENT_NAME"] == "repository_dispatch":
+    if event_name == "repository_dispatch":
         tag = event["client_payload"]["tag"]
         tag_version(tag, "android")
         return "android", tag, None
@@ -176,22 +243,40 @@ def plan(root):
     current_dir = root / "current"
     export_commit(base, current_dir)
     metadata = publication(current_dir)
-    expected_tag = "webTag" if kind == "web" else "androidTag"
+    scheduled = kind == "android" and tag is None
+    expected_tag = "webTag" if kind == "web" else "androidV2Tag"
     pending = staged and staged != base
     if pending:
         git("fetch", "--no-tags", "origin", STAGING)
         require(git("rev-parse", f"{staged}^") == base, "Production staging does not descend from current updates")
         export_commit(staged, root / "candidate")
-        staged_metadata = publication(root / "candidate")
-        require(staged_metadata and staged_metadata.get("request") == {"kind": kind, "tag": tag},
+        staged_metadata = publication(root / "candidate") or {}
+        request = staged_metadata.get("request", {})
+        if scheduled:
+            if request.get("channel") != "v2":
+                print("An earlier release is pending; rerun its production workflow.")
+                return
+            kind, tag = request["kind"], request["tag"]
+            require(kind in ("android", "web"), "Unknown staged release kind")
+            tag_version(tag, kind)
+        expected_request = {"kind": kind, "tag": tag}
+        require(request in (expected_request, {**expected_request, "channel": "v2"}),
                 "An earlier release is pending. Rerun its production workflow before publishing another version.")
         source = staged_metadata["webSource"]
         require(not target or target == source, "Pending Web tag does not match its staged source")
-    elif metadata and metadata.get(expected_tag) == tag:
-        require(not target or target == metadata["webSource"], "Published Web tag moved")
-        print(f"{tag} is already published on both mirrors")
-        return
     else:
+        if scheduled:
+            if not metadata:
+                print("No Web release source recorded; APK polling will start after the first Web publication.")
+                return
+            tag = select_android_release(root, current_dir)
+            if tag is None:
+                print("No newer verified v2 Android release")
+                return
+        if metadata and metadata.get(expected_tag) == tag:
+            require(not target or target == metadata["webSource"], "Published Web tag moved")
+            print(f"{tag} is already published on both mirrors")
+            return
         source = source_for_release(kind, tag, target, metadata)
         if kind == "web" and not metadata:
             require(target == main, "The first Web release must tag the current main commit")
@@ -213,10 +298,18 @@ def trust_config():
     return read_json(esp_source() / "android-cast/app/src/main/assets/dashboard-update.json")
 
 
+def v2_web_envelopes(dist):
+    paths = {name: dist / WEB_CHANNEL / f"manifest-{name}.json" for name in MIRRORS}
+    if not any(path.exists() for path in paths.values()):
+        return {}
+    require(all(path.is_file() for path in paths.values()), "Existing v2 Web OTA manifest pair is incomplete")
+    return {name: read_json(path) for name, path in paths.items()}
+
+
 def published_web(dist):
     update = read_json(dist / "web-update.json")
-    envelopes = [read_json(dist / f"web/manifest-{name}.json") for name in ("cf", "github")]
-    sequences = [update["sequence"], *(json.loads(envelope["payload"])["sequence"] for envelope in envelopes)]
+    envelopes = v2_web_envelopes(dist)
+    sequences = [update["sequence"], *(json.loads(envelope["payload"])["sequence"] for envelope in envelopes.values())]
     require(all(positive_integer(item) for item in sequences), "Invalid previously published Web update sequence")
     return max(sequences)
 
@@ -232,16 +325,6 @@ def build(root):
     env = {**os.environ, "WEB_UPDATE_SEQUENCE": str(sequence)}
     for command in (["npm", "ci"], ["npm", "run", "build"]):
         subprocess.run(command, cwd=root / "worker", env=env, check=True)
-
-
-def ota_min_app_code(manifests, published_code, override):
-    minimums = [manifest["minAppVersionCode"] for manifest in manifests.values()]
-    require(all(positive_integer(code) for code in minimums) and len(set(minimums)) == 1,
-            "Published Web OTA mirrors disagree on the minimum App version")
-    require(not override or re.fullmatch(r"[1-9][0-9]{0,15}", override), "Invalid WEB_OTA_MIN_APP_VERSION_CODE")
-    code = int(override) if override else minimums[0]
-    require(positive_integer(code) and code <= published_code, "Web OTA minimum cannot exceed the currently published APK code")
-    return code
 
 
 def sign_web(root, state, dist):
@@ -263,36 +346,39 @@ def sign_web(root, state, dist):
         public_pem = scratch / "public.pem"
         with public_pem.open("wb") as pem:
             subprocess.run(["openssl", "pkey", "-pubin", "-inform", "DER"], input=public, stdout=pem, check=True)
-        current = root / "current"
-        published_code, _ = apk_identity(read_json(current / "apk/latest.json"))
-        previous_manifests = {}
-        for name in ("cf", "github"):
-            # Confirm the app already in distribution trusts this signer before replacing its OTA manifest.
-            previous = read_json(current / f"web/manifest-{name}.json")
+        for name, previous in v2_web_envelopes(root / "current").items():
             signature = scratch / "previous.sig"
             signature.write_bytes(base64.b64decode(previous["signature"], validate=True))
             verified = subprocess.run(["openssl", "dgst", "-sha256", "-verify", str(public_pem), "-signature", str(signature)],
                                       input=previous["payload"].encode("utf-8"), capture_output=True, check=False)
-            require(verified.returncode == 0, f"Existing {name} OTA manifest uses a different signing key")
-            previous_manifests[name] = json.loads(previous["payload"])
-        min_code = ota_min_app_code(previous_manifests, published_code, os.environ.get("WEB_OTA_MIN_APP_VERSION_CODE", ""))
-        for name, base in (("cf", CF), ("github", MIRROR)):
-            require(config["manifestUrls"][name] == f"{base}/web/manifest-{name}.json", "ESP main trusts a different Web OTA mirror")
+            require(verified.returncode == 0, f"Existing {name} v2 OTA manifest uses a different signing key")
+            payload = json.loads(previous["payload"])
+            require(payload["minAppVersionCode"] == MIN_APP_CODE and sequence > payload["sequence"],
+                    f"Existing {name} v2 OTA compatibility or sequence is invalid")
+        signed_input = scratch / "dashboard"
+        shutil.copytree(dist, signed_input, ignore=shutil.ignore_patterns("apk", "firmware", "web", "instrument-themes"))
+        destination = dist / WEB_CHANNEL
+        destination.mkdir(parents=True, exist_ok=True)
+        for name, base in MIRRORS.items():
+            require(config["manifestUrls"][name] == f"{base}/{WEB_CHANNEL}/manifest-{name}.json",
+                    "ESP main trusts a different v2 Web OTA mirror")
             output = scratch / name
             subprocess.run([sys.executable, str(esp_source() / "scripts/package-web-update.py"),
-                            "--dist", str(dist), "--output", str(output), "--base-url", f"{base}/web",
+                            "--dist", str(signed_input), "--output", str(output), "--base-url", f"{base}/{WEB_CHANNEL}",
                             "--key", str(key), "--version", version, "--sequence", str(sequence),
-                            "--min-app-version-code", str(min_code), "--bundled-sequence", str(config["bundledSequence"])],
+                            "--min-app-version-code", str(MIN_APP_CODE), "--bundled-sequence", str(config["bundledSequence"])],
                            check=True)
-            shutil.copyfile(output / "manifest.json", dist / f"web/manifest-{name}.json")
+            shutil.copyfile(output / "manifest.json", destination / f"manifest-{name}.json")
             if name == "cf":
-                shutil.copytree(output / f"web-{sequence}", dist / f"web/web-{sequence}")
+                shutil.copytree(output / f"web-{sequence}", destination / f"web-{sequence}")
 
 
 def download_android(root, tag):
-    destination = root / "android"
-    destination.mkdir()
-    for name, limit in (("apk-latest.json", 65536), ("two-wheel-control.apk", MAX_ASSET)):
+    destination = root / "android" / tag
+    if destination.is_dir():
+        return destination
+    destination.mkdir(parents=True)
+    for name, limit in ANDROID_ASSETS.items():
         subprocess.run(["curl", "--fail", "--silent", "--show-error", "--location", "--proto", "=https",
                         "--proto-redir", "=https", "--max-time", "90", "--retry", "2", "--max-filesize", str(limit),
                         "--output", str(destination / name), f"{ANDROID}/{tag}/{name}"], check=True)
@@ -335,8 +421,8 @@ def stage(root):
         else:
             shutil.copytree(current, candidate)
             install_apk(candidate, download_android(root, tag), tag)
-            metadata["androidTag"] = tag
-        metadata["request"] = {"kind": kind, "tag": tag}
+            metadata["androidV2Tag"] = tag
+        metadata["request"] = {"kind": kind, "tag": tag, "channel": "v2"}
         write_json(candidate / METADATA, metadata)
         commit = record_candidate(root, candidate, state)
         push(commit, STAGING)

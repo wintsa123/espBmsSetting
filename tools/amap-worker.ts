@@ -36,7 +36,7 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     // Native updates verify the exact signed URL and reject redirects.
-    if (/^\/web\/web-\d+\/index\.html$/.test(url.pathname)) {
+    if (/^\/web\/(?:v2\/)?web-\d+\/index\.html$/.test(url.pathname)) {
       url.pathname = url.pathname.slice(0, -"index.html".length);
       const asset = await env.ASSETS.fetch(new Request(url, request));
       const response = new Response(asset.body, asset);

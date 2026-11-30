@@ -7,7 +7,7 @@ import { dashboardIcon, socBar } from "./vendor/dashboard-parts";
 import { bindDashboardMotion, updateDashboardMotion } from "./vendor/dashboard-motion";
 import { bindDashboardPages } from "./vendor/dashboard-swipe";
 import ClientUpdateCards, { UpdateCard } from "./UpdateCards";
-import { releaseUrl, updateUrl, type UpdateSource } from "./update-source";
+import { releaseUrl, updateUrl, type AppInfo, type UpdateSource } from "./update-source";
 import VehicleImage from "./VehicleImage";
 import { ThemeButton } from "./DashboardTheme";
 import DashboardSheet from "./DashboardSheet";
@@ -435,11 +435,12 @@ export default function App() {
     setTab("device");
     window.setTimeout(() => { const target = document.querySelector<HTMLElement>(`[data-setting-id="${CSS.escape(id)}"]`) || document.getElementById(id); target?.scrollIntoView({ block: "center", behavior: "smooth" }); target?.querySelector<HTMLElement>("input,select,button")?.focus({ preventScroll: true }); }, 100);
   };
-  const [appInfo] = useState<{ versionName?: string; versionCode?: number }>(() => {
+  const [appInfo] = useState<AppInfo>(() => {
     try {
       const info = JSON.parse(window.BmsNative?.getAppInfo?.() || "{}");
       return { versionName: typeof info?.versionName === "string" ? info.versionName : undefined,
-        versionCode: typeof info?.versionCode === "number" ? info.versionCode : undefined };
+        versionCode: typeof info?.versionCode === "number" ? info.versionCode : undefined,
+        applicationId: typeof info?.applicationId === "string" ? info.applicationId : undefined };
     } catch { return {}; }
   });
   const [nativeWifiAddress, setNativeWifiAddress] = useState(() => normalizeBaseUrl(savedNativeTransport?.address?.trim() || native?.getRememberedWifiHost?.() || ""));
@@ -1308,7 +1309,7 @@ export default function App() {
           <h1 id="feature-title" tabIndex={-1} ref={featureHeading}>{featureTitle}</h1>
         </header>
         <div className="feature-page-content">
-          {webFeature === "cast" && <WebCast zh={zh} origin={castOrigin} request={(path, options) => httpApi(path, options, castOrigin)} appLink={`fuckingbms://cast/v1?${castParams}`} />}
+          {webFeature === "cast" && <WebCast zh={zh} applicationId={appInfo.applicationId} origin={castOrigin} request={(path, options) => httpApi(path, options, castOrigin)} appLink={`fuckingbms://cast/v1?${castParams}`} />}
           {webFeature === "navigation" && <WebNavigation zh={zh} origin={baseUrl} request={httpApi} />}
         </div>
       </main>}

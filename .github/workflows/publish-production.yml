@@ -1,6 +1,8 @@
 name: Publish production
 
 on:
+  schedule:
+    - cron: "17,47 * * * *"
   workflow_run:
     workflows: [Web release tag]
     types: [completed]
@@ -18,7 +20,7 @@ jobs:
   publish:
     if: >-
       github.repository == 'wintsa123/espBmsSetting' && github.ref == 'refs/heads/main' &&
-      (github.event_name == 'repository_dispatch' ||
+      (github.event_name == 'repository_dispatch' || github.event_name == 'schedule' ||
         (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
     name: Publish Cloudflare and GitHub mirrors
     environment: web-production
@@ -30,8 +32,26 @@ jobs:
           ref: refs/heads/main
           fetch-depth: 0
           persist-credentials: false
+      - name: Check whether scheduled publishing is configured
+        id: schedule-ready
+        if: github.event_name == 'schedule'
+        env:
+          CAN_DEPLOY: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
+        run: |
+          echo "enabled=$CAN_DEPLOY" >> "$GITHUB_OUTPUT"
+          if [[ "$CAN_DEPLOY" != true ]]; then
+            echo 'Scheduled publishing skipped: configure Cloudflare deployment credentials in web-production.'
+          fi
+      - name: Ensure APK signature verifier is available
+        if: github.event_name == 'repository_dispatch' || steps.schedule-ready.outputs.enabled == 'true'
+        run: |
+          if [[ ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]]; then
+            sdkmanager 'build-tools;35.0.0'
+          fi
+          test -x "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
       - name: Validate release and select source
         id: plan
+        if: github.event_name != 'schedule' || steps.schedule-ready.outputs.enabled == 'true'
         run: python3 release/publish.py plan
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         if: steps.plan.outputs.deploy == 'true'
@@ -51,18 +71,11 @@ jobs:
         env:
           VITE_TIANDITU_BROWSER_TK: ${{ secrets.VITE_TIANDITU_BROWSER_TK }}
         run: python3 release/publish.py build
-      - name: Ensure APK signature verifier is available
-        if: github.event_name == 'repository_dispatch' && steps.plan.outputs.deploy == 'true'
-        run: |
-          if [[ ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]]; then
-            sdkmanager 'build-tools;35.0.0'
-          fi
       - name: Prepare and record publication
         if: steps.plan.outputs.deploy == 'true'
         env:
           PUBLISH_TOKEN: ${{ github.token }}
           WEB_SIGNING_KEY: ${{ steps.plan.outputs.build_web == 'true' && secrets.WEB_SIGNING_KEY || '' }}
-          WEB_OTA_MIN_APP_VERSION_CODE: ${{ vars.WEB_OTA_MIN_APP_VERSION_CODE }}
         run: python3 release/publish.py stage
       - name: Deploy staged site to Cloudflare
         if: steps.plan.outputs.deploy == 'true'

@@ -1,5 +1,5 @@
 import { ReactNode, useEffect, useRef, useState } from "react";
-import { parseApkRelease, updateUrl, updateSources, sourceLabel, type ApkRelease, type UpdateSource } from "./update-source";
+import { fetchApkRelease, updateSources, sourceLabel, type AppInfo, type ApkRelease, type UpdateSource } from "./update-source";
 import { useWebUpdate } from "./web-update";
 import DashboardSheet from "./DashboardSheet";
 
@@ -30,7 +30,7 @@ export function UpdateCard({ title, version, status, checking, onCheck, language
   </>;
 }
 
-export default function ClientUpdateCards({ language, appInfo }: { language: "zh" | "en"; appInfo: { versionName?: string; versionCode?: number } }) {
+export default function ClientUpdateCards({ language, appInfo }: { language: "zh" | "en"; appInfo: AppInfo }) {
   const zh = language === "zh", native = window.BmsNative;
   const { state: web, check, restart } = useWebUpdate();
   const [appSource, setAppSource] = useState<UpdateSource>("cf");
@@ -55,10 +55,7 @@ export default function ClientUpdateCards({ language, appInfo }: { language: "zh
     if (checking.current) return;
     checking.current = true; setAppState("checking"); setAppError(""); setApk(undefined);
     try {
-      const manifestUrl = updateUrl("apk/latest.json", appSource);
-      const response = await fetch(manifestUrl, { cache: "no-store", signal: AbortSignal.timeout(15000) });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const release = parseApkRelease(await response.json(), response.url);
+      const release = await fetchApkRelease(appSource, !!native, appInfo.applicationId);
       setApk(release);
       setAppState(!native || !appInfo.versionCode ? "available" : release.versionCode > appInfo.versionCode ? "available" : "current");
     } catch (error) { setAppState("error"); setAppError(String(error)); }
@@ -71,11 +68,12 @@ export default function ClientUpdateCards({ language, appInfo }: { language: "zh
     unconfigured: zh ? "请先更新 App 安装包" : "Update the app installer first", available: zh ? "有可用版本" : "Update available",
   }[value] || (zh ? "尚未检查" : "Not checked"));
   return <>
-    {native && <UpdateCard badge="APP" source={appSource} onSourceChange={value => { setAppSource(value); setApk(undefined); setAppState("idle"); setAppError(""); }} language={language} title={zh ? "App 更新" : "App update"} version={`${zh ? "当前版本" : "Current"} ${appInfo.versionName || "—"}`} status={status(appState)} checking={appState === "checking" || appState === "downloading"} onCheck={() => void checkApp()}>
+    <UpdateCard badge="APP" source={appSource} onSourceChange={value => { setAppSource(value); setApk(undefined); setAppState("idle"); setAppError(""); }} language={language} title={zh ? "App 更新" : "App update"} version={`${zh ? "当前版本" : "Current"} ${appInfo.versionName || "—"}`} status={status(appState)} checking={appState === "checking" || appState === "downloading"} onCheck={() => void checkApp()}>
+      {!native && <a className="btn tonal" href="https://github.com/wintsa123/esp32BMSGPS/releases?q=ios-v" target="_blank" rel="noreferrer">{zh ? "iOS 自签安装（GitHub）" : "iOS self-signing (GitHub)"}</a>}
       {appError && <p className="empty" role="status">{appError}</p>}
       {apk && <div className="update-release"><strong>{zh ? "分发版本" : "Published version"} {apk.versionName}</strong>{apk.note && <p className="card-sub">{apk.note}</p>}</div>}
       {apk && appState === "available" && (native?.installAppUpdateFrom && native.getAppUpdateState ? <button className="btn" type="button" onClick={() => { setAppError(""); setAppState("downloading"); native.installAppUpdateFrom!(appSource); }}>{zh ? "下载并安装 App" : "Download and install App"}</button> : <a className="btn app-download" href={apk.url}>{zh ? "下载 App" : "Download App"}</a>)}
-    </UpdateCard>}
+    </UpdateCard>
     <UpdateCard badge="WEB" source={webSource} onSourceChange={setWebSource} language={language} title={zh ? "Web 前端更新" : "Web frontend update"} version={`${zh ? "当前资源" : "Current assets"} ${web.currentVersion}`} status={status(web.status)} checking={web.status === "checking" || web.status === "downloading"} onCheck={() => void check(webSource)}>
       <p className="card-sub">{zh ? "后台下载不会中断使用。完整校验后，下次打开或点击重启生效。" : "Background downloads keep the current page running. Verified updates apply on next launch or restart."}</p>
       {web.source && <p className="card-sub">{zh ? "最近检查链路" : "Last checked source"} · {sourceLabel(web.source)}</p>}
