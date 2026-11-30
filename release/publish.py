@@ -245,9 +245,11 @@ def plan(root):
     metadata = publication(current_dir)
     scheduled = kind == "android" and tag is None
     expected_tag = "webTag" if kind == "web" else "androidV2Tag"
-    pending = staged and staged != base
-    if pending:
+    if staged and staged != base:
         git("fetch", "--no-tags", "origin", STAGING)
+    # A firmware-only publication can advance updates after the staged commit was published.
+    pending = bool(staged and not ancestor(staged, base))
+    if pending:
         require(git("rev-parse", f"{staged}^") == base, "Production staging does not descend from current updates")
         export_commit(staged, root / "candidate")
         staged_metadata = publication(root / "candidate") or {}

@@ -296,6 +296,26 @@ class PublicationTest(unittest.TestCase):
             publish.publish(resumed)
             self.assertEqual(publish.remote_ref(publish.UPDATES), initial["commit"])
 
+            external = self.root / "external-snapshot"
+            publish.export_commit(initial["commit"], external)
+            (external / "firmware/firmware.json").write_bytes(b"new firmware published independently")
+            advanced = publish.record_candidate(resumed, external, {"base": initial["commit"], "tag": "firmware"})
+            publish.git("push", "origin", f"{advanced}:{publish.UPDATES}")
+
+            self.download_manifest(versionCode=18, versionName="0.4.14", url="/apk/v2/two-wheel-control-18.apk")
+            next_release = self.root / "next-release"
+            with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "schedule", "GITHUB_OUTPUT": str(self.root / "schedule-output")}), \
+                    patch.object(publish, "select_android_release", return_value="android-v0.4.14"), \
+                    patch.object(publish, "download_android", return_value=self.download):
+                publish.plan(next_release)
+                self.assertFalse(publish.read_state(next_release)["pending"])
+                publish.stage(next_release)
+                publish.publish(next_release)
+            self.assertEqual(publish.git("rev-parse", f'{publish.remote_ref(publish.UPDATES)}^'), advanced)
+            new_dist = next_release / "worker/dist"
+            self.assertEqual((new_dist / "firmware/firmware.json").read_bytes(), b"new firmware published independently")
+            self.assertEqual(publish.read_json(new_dist / "apk/v2/latest.json")["versionCode"], 18)
+
 
 @contextmanager
 def working_directory(path):
