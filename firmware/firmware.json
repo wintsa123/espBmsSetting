@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-01T00:24:08+08:00",
+  "updatedAt": "2026-12-01T01:19:07+08:00",
   "firmwares": [
     {
       "profile": "esp32",
@@ -15,11 +15,11 @@
       "profile": "esp32s3-n16r8-st7796-ft6336",
       "name": "esp32s3-n16r8-st7796-ft6336",
       "chip": "esp32s3",
-      "version": "70ab72a",
+      "version": "d22b4e6",
       "url": "/firmware/esp32s3-n16r8-st7796-ft6336.bin",
-      "size": 1789200,
-      "code": "1795",
-      "note": "精简仪表和系统设置，新增当前主题显示。"
+      "size": 1789088,
+      "code": "8373",
+      "note": "音乐不再显示歌词，手机播放不自动切换仪表页。"
     }
   ]
 }
