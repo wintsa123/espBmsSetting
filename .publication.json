@@ -2,8 +2,9 @@
   "webTag": "web-v0.1.0",
   "webSource": "5899549a8279f3599b17a1037535386ea8913ead",
   "request": {
-    "kind": "web",
-    "tag": "web-v0.1.0",
+    "kind": "android",
+    "tag": "android-v0.4.14",
     "channel": "v2"
-  }
+  },
+  "androidV2Tag": "android-v0.4.14"
 }
