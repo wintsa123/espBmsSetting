@@ -1,9 +1,9 @@
 {
-  "versionCode": 16,
-  "versionName": "0.4.12",
-  "url": "/apk/two-wheel-control-16.apk",
-  "size": 4308280,
-  "sha256": "d9975c78e0ca9c89c365f80169e2b3db16cc07c3b9a1a8962b0ff34d6bb15bde",
-  "note": "App 更新下载时显示进度条，Android 通知栏同步显示下载与校验状态。",
-  "publishedAt": "2026-11-30T01:10:27+08:00"
+  "versionCode": 17,
+  "versionName": "0.4.13",
+  "url": "/apk/two-wheel-control-17.apk",
+  "size": 3788088,
+  "sha256": "1db5873978093062abd890c498501ae4a6d8753786e1221445aa85950c20d18d",
+  "note": "连接 ESP 蓝牙后同步手机媒体音量，支持仪表快捷面板滑杆调节。",
+  "publishedAt": "2026-11-30T23:29:18+08:00"
 }
