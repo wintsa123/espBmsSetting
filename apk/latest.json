@@ -1,9 +1,9 @@
 {
-  "versionCode": 17,
-  "versionName": "0.4.13",
-  "url": "/apk/two-wheel-control-17.apk",
-  "size": 3788088,
-  "sha256": "1db5873978093062abd890c498501ae4a6d8753786e1221445aa85950c20d18d",
-  "note": "连接 ESP 蓝牙后同步手机媒体音量，支持仪表快捷面板滑杆调节。",
-  "publishedAt": "2026-11-30T23:29:18+08:00"
+  "versionCode": 18,
+  "versionName": "0.4.14",
+  "url": "/apk/two-wheel-control-18.apk",
+  "size": 3833144,
+  "sha256": "0406b2ed60e352785b8197715fcc0020cc255b2fd1818494080115f3cc192662",
+  "note": "新增仪表主题市场，可下载主题并应用到仪表。",
+  "publishedAt": "2026-12-01T00:24:09+08:00"
 }
