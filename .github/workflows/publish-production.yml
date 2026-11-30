@@ -1,0 +1,81 @@
+name: Publish production
+
+on:
+  workflow_run:
+    workflows: [Web release tag]
+    types: [completed]
+  repository_dispatch:
+    types: [android-release]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: web-production
+  queue: max # Queue releases instead of replacing a pending run.
+
+jobs:
+  publish:
+    if: >-
+      github.repository == 'wintsa123/espBmsSetting' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'repository_dispatch' ||
+        (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
+    name: Publish Cloudflare and GitHub mirrors
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate release and select source
+        id: plan
+        run: python3 release/publish.py plan
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.plan.outputs.deploy == 'true'
+        with:
+          node-version: 22
+          cache: npm
+      - name: Read trusted ESP packaging tools
+        if: steps.plan.outputs.build_web == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: wintsa123/esp32BMSGPS
+          ref: refs/heads/main
+          path: .release-esp-source
+          persist-credentials: false
+      - name: Build website using a monotonic update sequence
+        if: steps.plan.outputs.build_web == 'true'
+        env:
+          VITE_TIANDITU_BROWSER_TK: ${{ secrets.VITE_TIANDITU_BROWSER_TK }}
+        run: python3 release/publish.py build
+      - name: Ensure APK signature verifier is available
+        if: github.event_name == 'repository_dispatch' && steps.plan.outputs.deploy == 'true'
+        run: |
+          if [[ ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]]; then
+            sdkmanager 'build-tools;35.0.0'
+          fi
+      - name: Prepare and record publication
+        if: steps.plan.outputs.deploy == 'true'
+        env:
+          PUBLISH_TOKEN: ${{ github.token }}
+          WEB_SIGNING_KEY: ${{ steps.plan.outputs.build_web == 'true' && secrets.WEB_SIGNING_KEY || '' }}
+          WEB_OTA_MIN_APP_VERSION_CODE: ${{ vars.WEB_OTA_MIN_APP_VERSION_CODE }}
+        run: python3 release/publish.py stage
+      - name: Deploy staged site to Cloudflare
+        if: steps.plan.outputs.deploy == 'true'
+        working-directory: ${{ runner.temp }}/web-production/worker
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          : "${CLOUDFLARE_ACCOUNT_ID:?Configure CLOUDFLARE_ACCOUNT_ID in the production environment}"
+          : "${CLOUDFLARE_API_TOKEN:?Configure CLOUDFLARE_API_TOKEN in the production environment}"
+          npm exec --yes --package=wrangler@4.164.0 -- wrangler deploy
+      - name: Advance the GitHub mirror
+        if: steps.plan.outputs.deploy == 'true'
+        env:
+          PUBLISH_TOKEN: ${{ github.token }}
+        run: python3 release/publish.py publish

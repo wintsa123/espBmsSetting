@@ -1,0 +1,22 @@
+name: Web release tag
+run-name: Publish ${{ github.ref_name }}
+
+on:
+  push:
+    tags: ['web-v*']
+
+permissions: {}
+
+jobs:
+  signal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Verify newly created release tag
+        env:
+          TAG_CREATED: ${{ github.event.created }}
+          TAG_DELETED: ${{ github.event.deleted }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          [[ "$TAG_CREATED" == true && "$TAG_DELETED" == false ]]
+          [[ "$RELEASE_TAG" =~ ^web-v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$ ]]
