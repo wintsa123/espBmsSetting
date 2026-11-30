@@ -21,7 +21,7 @@ const removedControls = [
 ];
 const tireIds = ["tire_rim", "tire_width", "tire_aspect"];
 
-async function loadSettings(vehicle, http = false) {
+async function loadSettings(vehicle, http = false, searchQuery = "") {
   const slots = [];
   const effects = [];
   const calls = [];
@@ -61,7 +61,7 @@ async function loadSettings(vehicle, http = false) {
   function render() {
     cursor = 0;
     return exports.DeviceControls({
-      language: "en", connected: true, http, status: {}, onBusy() {}, onHotspotState() {},
+      language: "en", connected: true, http, searchQuery, status: {}, onBusy() {}, onHotspotState() {},
       onNotify: message => notices.push(message),
       onCatalog: controls => { visibleControls = controls; },
       async request(path, options) {
@@ -112,6 +112,23 @@ test("configured tires keep their numeric editor values", async () => {
   const { render } = await loadSettings([tire]);
   findInTree(render(), props => props.id === "control-tire_rim").onClick();
   assert.equal(findInTree(render(), props => props.type === "number").value, String(tire.value));
+});
+
+test("feature search filters controls and matches localized group names", async () => {
+  const { render } = await loadSettings([
+    { ...control("range"), value: 120 },
+    { ...control("tire_rim"), value: 12 },
+  ], true, "rim");
+  const filtered = render();
+  assert.ok(findInTree(filtered, props => props.id === "control-tire_rim"));
+  assert.equal(findInTree(filtered, props => props.id === "control-range"), undefined);
+
+  const { render: groupSearch } = await loadSettings([
+    { ...control("range"), value: 120 },
+    { ...control("tire_rim"), value: 12 },
+  ], true, "dashboard");
+  assert.ok(findInTree(groupSearch(), props => props.id === "control-range"));
+  assert.equal(findInTree(groupSearch(), props => props.id === "control-tire_rim"), undefined);
 });
 
 test("zero for another out-of-range control and invalid tire metadata still fail validation", async () => {

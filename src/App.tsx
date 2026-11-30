@@ -424,6 +424,9 @@ export default function App() {
   const nativeRecovery = useRef({ inFlight: false, retryAt: 0 });
   const [transport, setTransport] = useState<Transport>(() => savedNativeTransport?.transport ?? (native?.bleConnected() ? "ble" : "http"));
   const [tab, setTab] = useState<Tab>("overview");
+  const [featureSearch, setFeatureSearch] = useState("");
+  const featureQuery = featureSearch.trim().toLocaleLowerCase(language);
+  const matchesFeature = (...labels: string[]) => !featureQuery || labels.some(label => label.toLocaleLowerCase(language).includes(featureQuery));
   const [homeEditing, setHomeEditing] = useState(false);
   const [deviceSheet, setDeviceSheet] = useState<DeviceSheet | null>(null);
   const [connectionTarget, setConnectionTarget] = useState<"bms" | "controller" | null>(null);
@@ -1150,6 +1153,11 @@ export default function App() {
   const navigationTitle = zh ? "实时导航" : "Navigation";
   const musicTitle = zh ? "音乐与歌词" : "Music & lyrics";
   const featureTitle = webFeature === "cast" ? t("cast") : navigationTitle;
+  const castMatches = matchesFeature(t("cast"), "投屏", "Cast", "投屏到仪表", "Cast to the display");
+  const navigationMatches = matchesFeature(navigationTitle, "实时导航", "Navigation", "骑行路线与转向提示", "Cycling routes and turn guidance");
+  const musicMatches = native && matchesFeature(musicTitle, "音乐与歌词", "Music & lyrics", "同步歌曲与歌词", "Sync music and lyrics");
+  const instrumentMatches = typeof native?.openInstrumentMarket === "function" && matchesFeature("仪表主题", "Instrument themes", "仪表市场", "Instrument market");
+  const hasMatchingShortcut = Boolean(castMatches || navigationMatches || musicMatches || instrumentMatches);
 
   return (
     <div className={`stage ${native ? "native-app" : "web-preview"}`}>
@@ -1206,7 +1214,6 @@ export default function App() {
 
           { id: "history", title: language === "zh" ? "行驶历史" : "Ride history", content: <button className="card home-shortcut quiet" onClick={() => setDeviceSheet("history")}><DashboardIcon name="route" /><strong>{language === "zh" ? "行驶历史" : "Ride history"}</strong></button> },
           { id: "settings-update-title", title: language === "zh" ? "更新管理" : "Updates", content: <button className="card home-shortcut quiet" onClick={() => openSetting("settings-update-title")}><DashboardIcon name="gear" /><strong>{language === "zh" ? "更新管理" : "Updates"}</strong></button> },
-
           ...(native ? [{ id: "companion-music", title: musicTitle, content: <button className="card home-shortcut quiet" onClick={() => openCompanion("music")}><span aria-hidden="true" className="companion-symbol">♪</span><strong>{musicTitle}</strong><small>{zh ? "手机同步到设备" : "Sync to display"}</small></button> }] : []),
           { id: "companion-navigation", title: navigationTitle, content: <button className="card home-shortcut quiet" onClick={() => openCompanion("navigation")}><DashboardIcon name="route" /><strong>{navigationTitle}</strong><small>{zh ? (native ? "本地导航 · 天地图" : "骑行路线与转向提示") : (native ? "Local guidance · Tianditu" : "Cycling route and guidance")}</small></button> },
           { id: "cast", title: t("cast"), initial: true, content: <button className="card home-shortcut quiet" onClick={openCast}><DashboardIcon name="gauge" /><strong>{t("cast")}</strong></button> },
@@ -1214,13 +1221,19 @@ export default function App() {
       </section>
 
       <section className={tab === "rides" ? "panel page active" : "panel page"} aria-label={language === "zh" ? "功能" : "Features"}>
-        <div className="feature-shortcuts">
-          <FeatureShortcut icon={<DashboardIcon name="gauge" />} label={t("cast")} onClick={openCast} />
-          <FeatureShortcut icon={<DashboardIcon name="route" />} label={navigationTitle} onClick={() => openCompanion("navigation")} />
-          {native && <FeatureShortcut icon={<span aria-hidden="true" className="companion-symbol">♪</span>} label={musicTitle} onClick={() => openCompanion("music")} />}
-          {native && <FeatureShortcut icon={<DashboardIcon name="gear" />} label={zh ? "同步与地图设置" : "Sync & map settings"} onClick={() => openCompanion("settings")} />}
+        <div className="feature-search-panel">
+          <label htmlFor="feature-search">{zh ? "搜索车辆功能" : "Search vehicle controls"}</label>
+          <input id="feature-search" type="search" value={featureSearch} onChange={event => setFeatureSearch(event.target.value)} placeholder={zh ? "搜索设置或功能" : "Search settings or controls"} autoComplete="off" />
+          {featureSearch && <button type="button" className="btn text" onClick={() => setFeatureSearch("")}>{zh ? "清除" : "Clear"}</button>}
         </div>
-        <DeviceControls key={`${transport}:${baseUrl}`} language={language} connected={connected} request={api} onBusy={setBusy} onCatalog={setRemoteCards} focusId={tab === "rides" ? focusControl : ""} onNotify={setMessage} http={transport === "http"} status={status} onHotspotState={updateHotspotState} connectionTarget={connectionTarget} onConnectionClose={() => setConnectionTarget(null)} onConnectionSaved={refresh} />
+        <DeviceControls key={`${transport}:${baseUrl}`} language={language} connected={connected} request={api} onBusy={setBusy} onCatalog={setRemoteCards} focusId={tab === "rides" ? focusControl : ""} searchQuery={featureSearch} hasSearchMatch={hasMatchingShortcut} onNotify={setMessage} http={transport === "http"} status={status} onHotspotState={updateHotspotState} connectionTarget={connectionTarget} onConnectionClose={() => setConnectionTarget(null)} onConnectionSaved={refresh}>
+          {hasMatchingShortcut && <div className="vehicle-setting-cards">
+            {castMatches && <VehicleSettingCard id="cast" icon={<DashboardIcon name="gauge" />} title={t("cast")} description={zh ? "投屏到仪表" : "Cast to the display"} onClick={openCast} />}
+            {navigationMatches && <VehicleSettingCard id="navigation" icon={<DashboardIcon name="route" />} title={navigationTitle} description={zh ? "骑行路线与转向提示" : "Cycling routes and turn guidance"} onClick={() => openCompanion("navigation")} />}
+            {musicMatches && <VehicleSettingCard id="music" icon={<span aria-hidden="true" className="companion-symbol">♪</span>} title={musicTitle} description={zh ? "同步歌曲与歌词" : "Sync music and lyrics"} onClick={() => openCompanion("music")} />}
+            {instrumentMatches && <VehicleSettingCard id="instrument-market" icon={<DashboardIcon name="gauge" />} title={zh ? "仪表主题" : "Instrument themes"} description={zh ? "浏览并应用仪表主题" : "Browse and apply themes"} onClick={openInstrumentMarket} />}
+          </div>}
+        </DeviceControls>
       </section>
 
       <section className={tab === "device" ? "panel page active" : "panel page"} aria-label={language === "zh" ? "设置" : "Settings"}>
@@ -1244,11 +1257,11 @@ export default function App() {
             </details>
           </form>
         </section>
-        {!native && <section className="card stack" id="language"><h2 className="card-title">{zh ? "网页语言" : "Page language"}</h2><Dropdown label={zh ? "网页语言" : "Page language"} value={language} options={[{ value: "zh", label: "中文" }, { value: "en", label: "English" }]} onChange={value => setWebLanguage(value === "en" ? "en" : "zh")} /></section>}
-        {typeof native?.openInstrumentMarket === "function" && <section className="card stack settings-detail" aria-labelledby="settings-instrument-title">
-          <div className="card-head"><DashboardIcon name="gauge" size={20} /><h2 className="card-title" id="settings-instrument-title">{zh ? "仪表" : "Instrument"}</h2></div>
-          <button type="button" className="btn tonal" onClick={openInstrumentMarket}>{zh ? "打开仪表市场" : "Open instrument market"}</button>
+        {native && <section className="card stack settings-detail" aria-labelledby="settings-companion-title">
+          <div className="card-head"><DashboardIcon name="gear" size={20} /><h2 className="card-title" id="settings-companion-title">{zh ? "同步与地图设置" : "Sync & map settings"}</h2></div>
+          <button type="button" className="btn tonal" onClick={() => openCompanion("settings")}>{zh ? "打开设置" : "Open settings"}</button>
         </section>}
+        {!native && <section className="card stack" id="language"><h2 className="card-title">{zh ? "网页语言" : "Page language"}</h2><Dropdown label={zh ? "网页语言" : "Page language"} value={language} options={[{ value: "zh", label: "中文" }, { value: "en", label: "English" }]} onChange={value => setWebLanguage(value === "en" ? "en" : "zh")} /></section>}
         {native?.exportDiagnosticLogs && <section className="card stack settings-detail" aria-labelledby="settings-diagnostics-title">
           <div className="card-head"><DashboardIcon name="download" size={20} /><h2 className="card-title" id="settings-diagnostics-title">{zh ? "诊断日志" : "Diagnostic logs"}</h2></div>
           <p className="card-sub">{zh ? "导出 App 日志、版本和面板连接状态。" : "Export app logs, versions, and panel connection status."}</p>
@@ -1319,11 +1332,9 @@ export default function App() {
   );
 }
 
-function FeatureShortcut({ icon, label, onClick }: { icon: ReactNode; label: string; onClick: () => void }) {
-  return <button className="card home-shortcut feature-shortcut quiet" type="button" onClick={onClick}>
-    <span className="feature-icon" aria-hidden="true">{icon}</span>
-    <strong>{label}</strong>
-    <span className="feature-shortcut-arrow" aria-hidden="true">›</span>
+function VehicleSettingCard({ id, icon, title, description, onClick }: { id: string; icon: ReactNode; title: string; description: string; onClick: () => void }) {
+  return <button className="vehicle-setting-card quiet" type="button" data-vehicle-shortcut={id} onClick={onClick}>
+    {icon}<span><strong>{title}</strong><small>{description}</small></span>
   </button>;
 }
 

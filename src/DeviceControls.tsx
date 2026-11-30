@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import "./DeviceControls.css";
 import DashboardSheet from "./DashboardSheet";
 import { dashboardIcon } from "./vendor/dashboard-parts";
@@ -47,10 +47,11 @@ const previewControls = preview ? groupControls([...previewGroups.flatMap(group 
   ...(["bms", "controller"] as const).map(binding => ({ id: `${binding}_mac`, zh: "蓝牙连接", en: "Bluetooth connection", binding })),
 ]) : [];
 
-export function DeviceControls({ language, connected, request, onBusy, onCatalog, focusId, onNotify, http, status, onHotspotState, connectionTarget, onConnectionClose, onConnectionSaved }: {
+export function DeviceControls({ language, connected, request, onBusy, onCatalog, focusId, searchQuery = "", hasSearchMatch = false, onNotify, http, status, onHotspotState, connectionTarget, onConnectionClose, onConnectionSaved, children }: {
   language: "zh" | "en"; connected: boolean; onBusy: (busy: boolean) => void;
   request: (path: string, options?: DeviceRequestOptions) => Promise<unknown>;
-  onCatalog?: (controls: Control[]) => void; focusId?: string; onNotify: (message: string) => void;
+  onCatalog?: (controls: Control[]) => void; focusId?: string; searchQuery?: string; onNotify: (message: string) => void;
+  children?: ReactNode; hasSearchMatch?: boolean;
   http: boolean; status: Record<string, unknown>;
   onHotspotState: (enabled?: boolean) => void;
   connectionTarget?: "bms" | "controller" | null; onConnectionClose?: () => void; onConnectionSaved?: () => Promise<void>;
@@ -197,12 +198,21 @@ export function DeviceControls({ language, connected, request, onBusy, onCatalog
     hotspot: [[zh ? "名称" : "Name", config.setup_ap_ssid], [zh ? "状态" : "Status", hotspotState]],
     bluetooth: [[zh ? "名称" : "Name", "ESP32BMSGPS"]],
   };
+  const query = searchQuery.trim().toLocaleLowerCase(language);
+  const visibleGroups = groups.map(group => ({
+    ...group,
+    controls: !query || `${group.zh} ${group.en}`.toLocaleLowerCase(language).includes(query)
+      ? group.controls
+      : group.controls.filter(control => `${control.id} ${control.zh} ${control.en} ${control.options?.map(option => `${option.label.zh} ${option.label.en}`).join(" ") || ""}`.toLocaleLowerCase(language).includes(query)),
+  })).filter(group => preview ? !query || group.controls.length > 0 : group.controls.length > 0 || (!query && group.id === "gps" && status.gps_fix !== undefined));
   return <section className="stack device-controls" aria-label={zh ? "面板功能控制" : "Panel controls"}>
     <h2 className="settings-section-title">{zh ? "车辆设置" : "Vehicle settings"}</h2>
+    {children}
     {hotspotNotice && <p className="empty" role="status">{hotspotNotice}</p>}
     {preview && <p className="control-preview">{zh ? "测试预览" : "Preview"}</p>}
     {!connected && !preview && <p className="empty">{zh ? "连接设备后读取设置项" : "Connect and load device settings"}</p>}
-    {groups.filter(group => preview || group.controls.length || (group.id === "gps" && status.gps_fix !== undefined)).map(group => <section className="card feature-group" key={group.id} aria-labelledby={`feature-group-${group.id}`}>
+    {query && !visibleGroups.length && !hasSearchMatch && <p className="empty" role="status">{zh ? "没有匹配的车辆设置" : "No matching vehicle controls"}</p>}
+    {visibleGroups.map(group => <section className="card feature-group" key={group.id} aria-labelledby={`feature-group-${group.id}`}>
       <h3 className="feature-heading" id={`feature-group-${group.id}`}><span className="feature-icon" aria-hidden="true" dangerouslySetInnerHTML={{ __html: dashboardIcon(({hotspot:"wifi", bluetooth:"bt", bms:"battery", gps:"route", dashboard:"speed", controller:"gauge", system:"gear"} as Record<string,string>)[group.id], 20) }} /><span>{group[language]}</span></h3>
       <div className="feature-rows">
         {group.id === "gps" && <GpsStatus language={language} status={status} />}

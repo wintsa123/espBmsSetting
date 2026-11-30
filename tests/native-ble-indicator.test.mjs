@@ -444,10 +444,21 @@ test("a blank address from 0.4.9 reuses the native Wi-Fi address", async () => {
 });
 
 
-const marketCard = tree => findNode(tree, node => node.props["aria-labelledby"] === "settings-instrument-title");
-const openMarket = tree => findNode(marketCard(tree), node => node.type === "button").props.onClick();
+const vehicleSettings = tree => findNode(tree, node => node.type === DeviceControls)?.props.children;
+const shortcutCards = tree => (vehicleSettings(tree)?.props.children || []).filter(Boolean);
+const marketCard = tree => shortcutCards(tree).find(card => card.type?.name === "VehicleSettingCard" && card.props.id === "instrument-market");
+const openMarket = tree => marketCard(tree).props.onClick();
 
-test("instrument card is visible only with the native market bridge", () => {
+test("vehicle settings put casting, navigation, music and instrument themes first", () => {
+  const dashboard = mountDashboard({ instrumentMarket: true });
+  const cards = shortcutCards(dashboard.firstRender);
+  assert.deepEqual(cards.map(card => card.props.id), ["cast", "navigation", "music", "instrument-market"]);
+  assert.ok(findNode(dashboard.firstRender, node => node.props.id === "settings-companion-title"));
+  assert.ok(findNode(dashboard.firstRender, node => node.props.id === "feature-search"));
+  dashboard.unmount();
+});
+
+test("instrument vehicle card is visible only with the native market bridge", () => {
   const browser = mountDashboard({ native: false });
   const oldApp = mountDashboard();
   const newApp = mountDashboard({ instrumentMarket: true });
@@ -455,6 +466,17 @@ test("instrument card is visible only with the native market bridge", () => {
   assert.equal(marketCard(oldApp.firstRender), undefined);
   assert.ok(marketCard(newApp.firstRender));
   for (const dashboard of [browser, oldApp, newApp]) dashboard.unmount();
+});
+
+test("feature search finds the instrument theme card by its Chinese title", () => {
+  const dashboard = mountDashboard({ instrumentMarket: true });
+  findNode(dashboard.firstRender, node => node.props.id === "feature-search").props.onChange({ target: { value: "仪表主题" } });
+  const filtered = dashboard.render();
+  assert.deepEqual(shortcutCards(filtered).map(card => card.props.id), ["instrument-market"]);
+  const controls = findNode(filtered, node => node.type === DeviceControls).props;
+  assert.equal(controls.searchQuery, "仪表主题");
+  assert.equal(controls.hasSearchMatch, true);
+  dashboard.unmount();
 });
 
 test("instrument market receives only the currently selected and verified Wi-Fi address", async () => {

@@ -133,20 +133,20 @@ button.secondary { background: var(--md-sys-color-secondary-container) !importan
 .update-row:focus-visible, .update-card-check:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: 3px; }
 
 .companion-symbol { font-size: 24px; line-height: 1; color: var(--md-sys-color-primary); }
-.feature-shortcuts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
-.card.feature-shortcut {
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
-  gap: 8px; width: 100%; min-width: 0; min-height: 68px; padding: 10px;
-  border: 0; border-radius: var(--shape-l); background: var(--bg-surface); color: var(--md-sys-color-on-surface);
-  text-align: start; white-space: normal; cursor: pointer;
-}
-.feature-shortcut .dashboard-icon { color: inherit; }
-.feature-shortcut .feature-icon svg { width: 20px; height: 20px; }
-.feature-shortcut strong { min-width: 0; font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
-.feature-shortcut-arrow { color: var(--md-sys-color-on-surface-variant); font-size: 20px; }
-.card.feature-shortcut:hover { background: var(--bg-inset); }
-.feature-shortcut:focus-visible, .feature-page-header .iconbtn:focus-visible { outline: 2px solid var(--md-sys-color-primary); outline-offset: -3px; }
-@media (max-width: 360px) { .card.feature-shortcut { grid-template-columns: auto minmax(0, 1fr); } .feature-shortcut-arrow { display: none; } }
+.vehicle-setting-cards { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-bottom:14px; }
+.vehicle-setting-card { display:grid; grid-template-columns:24px minmax(0,1fr); align-items:center; gap:10px; width:100%; min-width:0; min-height:72px; padding:12px; border:0; border-radius:var(--shape-m); background:var(--bg-surface); color:var(--md-sys-color-on-surface); text-align:start; white-space:normal; cursor:pointer; }
+.vehicle-setting-card > .dashboard-icon, .vehicle-setting-card > .companion-symbol { color:var(--md-sys-color-primary); }
+.vehicle-setting-card strong, .vehicle-setting-card small { display:block; min-width:0; overflow-wrap:anywhere; }
+.vehicle-setting-card strong { font-size:13px; line-height:1.35; }
+.vehicle-setting-card small { margin-top:3px; color:var(--md-sys-color-on-surface-variant); font-size:11px; line-height:1.35; }
+.vehicle-setting-card:hover { background:var(--bg-inset); }
+.vehicle-setting-card:focus-visible { outline:2px solid var(--md-sys-color-primary); outline-offset:2px; }
+.feature-search-panel { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px 12px; align-items:center; margin:0 0 16px; padding:14px; border-radius:var(--shape-l); background:var(--bg-surface); }
+.feature-search-panel label { min-width:0; color:var(--md-sys-color-on-surface-variant); font-size:13px; }
+.feature-search-panel input { grid-column:1 / -1; width:100%; min-width:0; }
+.feature-search-panel .btn { grid-column:2; grid-row:1; min-height:34px; padding:5px 8px; }
+.feature-search-panel:focus-within { outline:2px solid color-mix(in srgb,var(--md-sys-color-primary) 46%,transparent); outline-offset:1px; }
+.feature-page-header .iconbtn:focus-visible { outline:2px solid var(--md-sys-color-primary); outline-offset:-3px; }
 
 .phone.feature-open > :is(#topbar, #scroll, #tabbar, #loadbar), .phone.has-tabveil.feature-open::before { visibility: hidden; }
 .feature-page {
