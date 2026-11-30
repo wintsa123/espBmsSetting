@@ -16,6 +16,10 @@
   Cache-Control: no-store
 /web/manifest-github.json
   Cache-Control: no-store
+/web/v2/manifest-cf.json
+  Cache-Control: no-store
+/web/v2/manifest-github.json
+  Cache-Control: no-store
 /apk/latest.json
   Cache-Control: no-store
 /apk/*
