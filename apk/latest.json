@@ -1,9 +1,9 @@
 {
-  "versionCode": 19,
-  "versionName": "0.4.15",
-  "url": "/apk/two-wheel-control-19.apk",
-  "size": 3812664,
-  "sha256": "872499985f393a20a1b7b9f1ba4ac1e4906e3f9bf300d4a1050c54edcfe8546e",
-  "note": "音乐页仅同步歌名、歌手和播放状态。",
-  "publishedAt": "2026-12-01T01:19:07+08:00"
+  "versionCode": 20,
+  "versionName": "0.4.16",
+  "url": "/apk/two-wheel-control-20.apk",
+  "size": 3816760,
+  "sha256": "fc762519e94104e87ff69df75db8cf4ac4fcb586f04e43aca7f5301c7ddc5a6f",
+  "note": "同步手机歌曲播放进度至仪表。",
+  "publishedAt": "2026-12-02T02:52:57+08:00"
 }
