@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-02T02:52:57+08:00",
+  "updatedAt": "2026-12-04T02:30:51+08:00",
   "firmwares": [
     {
       "profile": "esp32",
@@ -15,11 +15,11 @@
       "profile": "esp32s3-n16r8-st7796-ft6336",
       "name": "esp32s3-n16r8-st7796-ft6336",
       "chip": "esp32s3",
-      "version": "9a873a3",
+      "version": "af372f42",
       "url": "/firmware/esp32s3-n16r8-st7796-ft6336.bin",
-      "size": 1790224,
-      "code": "8727",
-      "note": "仪表新增手机歌曲播放进度和时间显示。"
+      "size": 1790784,
+      "code": "8913",
+      "note": "修复 BLE API 工作任务栈溢出，增加栈余量保护。"
     }
   ]
 }
