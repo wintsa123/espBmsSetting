@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "themes": [
+    {
+      "id": "s1000rr",
+      "nameZh": "宝马 S1000RR",
+      "nameEn": "BMW S1000RR",
+      "file": "s1000rr.bmst",
+      "sha256": "597a6f56c13476e059c083dae33d28b4cad30b355d38defdadcccaa7d8e5f26a"
+    },
+    {
+      "id": "fireblade",
+      "nameZh": "本田 Fireblade",
+      "nameEn": "Honda Fireblade",
+      "file": "fireblade.bmst",
+      "sha256": "19b2287731b614bf438079986876469440ec3719880de83debdfba8c7655b8f0"
+    }
+  ]
+}
