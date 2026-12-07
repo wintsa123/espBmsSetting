@@ -176,6 +176,20 @@
           "zh": "鹿行 EM02",
           "en": "Luxing EM02"
         }
+      },
+      {
+        "value": "dl",
+        "label": {
+          "zh": "电岭 DL-BMS",
+          "en": "Dianling DL-BMS"
+        }
+      },
+      {
+        "value": "xiaoha",
+        "label": {
+          "zh": "小哈 HBB 广播",
+          "en": "Xiaoha HBB broadcast"
+        }
       }
     ]
   },
