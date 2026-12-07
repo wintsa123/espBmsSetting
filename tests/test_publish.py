@@ -39,17 +39,19 @@ class PublicationTest(unittest.TestCase):
     @patch.object(publish, "verify_apk_identity")
     @patch.object(publish, "verify_apk_signature")
     def test_new_apk_changes_only_v2_paths(self, verify_signature, verify_identity):
+        verify_identity.return_value = "v2"
         self.download_manifest()
         old_files = {path: path.read_bytes() for path in self.apk_dir.iterdir()}
         publish.install_apk(self.dist, self.download, "android-v0.4.13")
         asset = self.download / "two-wheel-control.apk"
-        verify_signature.assert_called_once_with(asset)
+        verify_signature.assert_called_once_with(asset, "v2")
         verify_identity.assert_called_once_with(asset, self.manifest)
         self.assertTrue(all(path.read_bytes() == data for path, data in old_files.items()))
         self.assertEqual((self.apk_dir / "v2/two-wheel-control-17.apk").read_bytes(), self.new_data)
         self.assertEqual(publish.read_json(self.apk_dir / "v2/latest.json"), self.manifest)
 
-    def test_refuses_rollback_by_code_or_version(self):
+    @patch.object(publish, "verify_apk_identity", return_value="v2")
+    def test_refuses_rollback_by_code_or_version(self, _verify_identity):
         latest = self.apk_dir / "v2/latest.json"
         latest.parent.mkdir()
         publish.write_json(latest, {"versionCode": 19, "versionName": "0.4.15"})
@@ -62,7 +64,8 @@ class PublicationTest(unittest.TestCase):
                     publish.install_apk(self.dist, self.download, tag)
         self.assertEqual(publish.read_json(latest)["versionCode"], 19)
 
-    def test_rejects_tag_mismatch_noncanonical_url_and_wrong_binary(self):
+    @patch.object(publish, "verify_apk_identity", return_value="v2")
+    def test_rejects_tag_mismatch_noncanonical_url_and_wrong_binary(self, _verify_identity):
         fixture = (({"versionName": "0.4.14"}, "tag"), ({"url": "/apk/two-wheel-control-17.apk"}, "canonical"),
                    ({"size": 0}, "size"), ({"sha256": "0" * 64}, "SHA-256"))
         for change, message in fixture:
@@ -72,27 +75,56 @@ class PublicationTest(unittest.TestCase):
                     publish.install_apk(self.dist, self.download, "android-v0.4.13")
         self.assertFalse((self.apk_dir / "v2").exists())
 
+    @patch.object(publish, "verify_apk_identity", return_value="v1")
+    @patch.object(publish, "verify_apk_signature")
+    def test_legacy_apk_updates_only_v1_paths(self, verify_signature, _verify_identity):
+        self.download_manifest(versionCode=22, versionName="0.4.18", url="/apk/two-wheel-control-22.apk")
+        v2 = self.apk_dir / "v2"
+        v2.mkdir()
+        v2_apk = v2 / "two-wheel-control-18.apk"
+        v2_apk.write_bytes(b"existing v2 APK")
+        v2_manifest = {"versionCode": 18, "versionName": "0.4.14"}
+        publish.write_json(v2 / "latest.json", v2_manifest)
+        old_alias = self.legacy_alias.read_bytes()
+
+        channel = publish.install_apk(self.dist, self.download, "android-v0.4.18")
+
+        asset = self.download / "two-wheel-control.apk"
+        self.assertEqual(channel, "v1")
+        verify_signature.assert_called_once_with(asset, "v1")
+        self.assertEqual((self.apk_dir / "two-wheel-control-22.apk").read_bytes(), self.new_data)
+        self.assertEqual(publish.read_json(self.apk_dir / "latest.json")["versionCode"], 22)
+        self.assertEqual(v2_apk.read_bytes(), b"existing v2 APK")
+        self.assertEqual(publish.read_json(v2 / "latest.json"), v2_manifest)
+        self.assertEqual(self.legacy_alias.read_bytes(), old_alias)
+
     @patch.object(publish.subprocess, "run")
     def test_verifies_pinned_apk_signer_and_binary_package(self, run):
         asset = self.download / "two-wheel-control.apk"
         cert = "3a50bbafda188f7ff10afcf132f532c558e2a4af7b38443dfb18d73c22bcd1e9"
         with patch.dict(os.environ, {"ANDROID_HOME": str(self.root)}):
             run.return_value = subprocess.CompletedProcess([], 0, f"Signer #1 certificate SHA-256 digest: {cert}\n")
-            publish.verify_apk_signature(asset)
+            publish.verify_apk_signature(asset, "v2")
             self.assertEqual(run.call_args.args[0][1:], ["verify", "--print-certs", str(asset)])
             run.return_value = subprocess.CompletedProcess([], 0, f"Signer #1 certificate SHA-256 digest: {'1' * 64}\n")
             with self.assertRaisesRegex(ValueError, "signer"):
-                publish.verify_apk_signature(asset)
+                publish.verify_apk_signature(asset, "v2")
             run.return_value = subprocess.CompletedProcess([], 0, "com.fuckingbms.cast.v2 17 0.4.13\n")
-            publish.verify_apk_identity(asset, self.manifest)
+            self.assertEqual(publish.verify_apk_identity(asset, self.manifest), "v2")
             self.assertEqual(run.call_args.args[0][1:], ["apk", "summary", str(asset)])
-            run.return_value = subprocess.CompletedProcess([], 0, "com.fuckingbms.cast 17 0.4.13\n")
+            legacy_manifest = {"versionCode": 22, "versionName": "0.4.18"}
+            run.return_value = subprocess.CompletedProcess([], 0, "com.fuckingbms.cast 22 0.4.18\n")
+            self.assertEqual(publish.verify_apk_identity(asset, legacy_manifest), "v1")
+            run.return_value = subprocess.CompletedProcess([], 0, "com.example.other 17 0.4.13\n")
             with self.assertRaisesRegex(ValueError, "package name"):
                 publish.verify_apk_identity(asset, self.manifest)
+            run.return_value = subprocess.CompletedProcess([], 0, f"Signer #1 certificate SHA-256 digest: {publish.LEGACY_APK_CERT}\n")
+            publish.verify_apk_signature(asset, "v1")
 
     @patch.object(publish, "verify_apk_identity")
     @patch.object(publish, "verify_apk_signature")
     def test_schedule_picks_highest_eligible_verified_public_release(self, verify_signature, _verify_identity):
+        _verify_identity.return_value = "v2"
         latest = self.apk_dir / "v2/latest.json"
         latest.parent.mkdir()
         publish.write_json(latest, {"versionCode": 17, "versionName": "0.4.13"})
@@ -113,9 +145,47 @@ class PublicationTest(unittest.TestCase):
                     release("0.4.22", assets=[]), release("0.4.16"), release("0.4.15"), release("0.4.12")]
         with patch.object(publish, "public_android_releases", return_value=releases), \
                 patch.object(publish, "download_android", side_effect=download) as download_mock:
-            self.assertEqual(publish.select_android_release(self.root, self.dist), "android-v0.4.14")
+            self.assertEqual(publish.select_android_release(self.root, self.dist), ("android-v0.4.14", "v2"))
             self.assertEqual([call.args[1] for call in download_mock.call_args_list],
                              ["android-v0.4.16", "android-v0.4.15", "android-v0.4.14"])
+
+    @patch.object(publish, "verify_apk_identity", return_value="v1")
+    @patch.object(publish, "verify_apk_signature")
+    def test_schedule_selects_new_legacy_release_for_its_own_channel(self, verify_signature, _verify_identity):
+        release = {"tag_name": "android-v0.4.18", "published_at": "2026-12-02T12:00:00Z",
+                   "draft": False, "prerelease": False,
+                   "assets": [{"name": name, "state": "uploaded"} for name in publish.ANDROID_ASSETS]}
+
+        def download(_root, _tag):
+            self.download_manifest(versionCode=22, versionName="0.4.18", url="/apk/two-wheel-control-22.apk")
+            return self.download
+
+        with patch.object(publish, "public_android_releases", return_value=[release]), \
+                patch.object(publish, "download_android", side_effect=download):
+            self.assertEqual(publish.select_android_release(self.root, self.dist), ("android-v0.4.18", "v1"))
+        verify_signature.assert_called_once_with(self.download / "two-wheel-control.apk", "v1")
+
+    def test_plan_records_the_selected_android_channel(self):
+        work = self.root / "v1-plan"
+        output = self.root / "github-output"
+        main = "1" * 40
+        updates = "2" * 40
+        source = "3" * 40
+        with patch.object(publish, "release_request", return_value=("android", "android-v0.4.18", None)), \
+                patch.object(publish, "git"), \
+                patch.object(publish, "remote_ref", side_effect=[main, updates, None]), \
+                patch.object(publish, "export_commit"), \
+                patch.object(publish, "download_android", return_value=self.download), \
+                patch.object(publish, "validate_apk", return_value=(self.manifest, self.download / "two-wheel-control.apk",
+                                                                       "two-wheel-control-22.apk", "v1")) as validate, \
+                patch.object(publish, "source_for_release", return_value=source), \
+                patch.object(publish, "ancestor", return_value=True), \
+                patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}):
+            publish.plan(work)
+
+        self.assertEqual(publish.read_state(work)["channel"], "v1")
+        self.assertEqual(output.read_text().splitlines(), ["deploy=true", "build_web=false"])
+        validate.assert_called_once_with(work / "current", self.download, "android-v0.4.18")
 
     def test_web_source_is_required_for_apk_and_web_versions_advance(self):
         with self.assertRaisesRegex(ValueError, "Publish a web-vX.Y.Z tag first"):
@@ -236,6 +306,7 @@ class PublicationTest(unittest.TestCase):
     @patch.object(publish, "verify_apk_identity")
     @patch.object(publish, "verify_apk_signature")
     def test_apk_stage_reuses_dist_and_resumes_same_commit_after_cloudflare_failure(self, verify_signature, _verify_identity):
+        _verify_identity.return_value = "v2"
         self.download_manifest()
         control = self.root / "control"
         remote = self.root / "remote.git"
@@ -271,7 +342,7 @@ class PublicationTest(unittest.TestCase):
             with patch.object(publish, "download_android", return_value=self.download) as download:
                 publish.stage(self.root)
             download.assert_called_once_with(self.root, "android-v0.4.13")
-            verify_signature.assert_called_once_with(self.download / "two-wheel-control.apk")
+            verify_signature.assert_called_once_with(self.download / "two-wheel-control.apk", "v2")
             initial = publish.read_json(self.root / "state.json")
             self.assertEqual(publish.remote_ref(publish.UPDATES), base)
             self.assertEqual(publish.remote_ref(publish.STAGING), initial["commit"])
@@ -305,7 +376,7 @@ class PublicationTest(unittest.TestCase):
             self.download_manifest(versionCode=18, versionName="0.4.14", url="/apk/v2/two-wheel-control-18.apk")
             next_release = self.root / "next-release"
             with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "schedule", "GITHUB_OUTPUT": str(self.root / "schedule-output")}), \
-                    patch.object(publish, "select_android_release", return_value="android-v0.4.14"), \
+                    patch.object(publish, "select_android_release", return_value=("android-v0.4.14", "v2")), \
                     patch.object(publish, "download_android", return_value=self.download):
                 publish.plan(next_release)
                 self.assertFalse(publish.read_state(next_release)["pending"])
