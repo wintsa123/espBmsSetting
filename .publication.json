@@ -3,9 +3,9 @@
   "webSource": "14794b7e4f50a18cd1ad638543608827d9620eac",
   "request": {
     "kind": "android",
-    "tag": "android-v0.4.19",
+    "tag": "android-v0.4.20",
     "channel": "v1"
   },
   "androidV2Tag": "android-v0.4.17",
-  "androidV1Tag": "android-v0.4.19"
+  "androidV1Tag": "android-v0.4.20"
 }

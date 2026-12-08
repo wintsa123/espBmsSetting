@@ -1,7 +1,9 @@
 {
-  "versionCode": 23,
-  "versionName": "0.4.19",
-  "url": "/apk/two-wheel-control-23.apk",
-  "size": 3866304,
-  "sha256": "320f659ecede90a99c80cbbe29e22d4b6218419919ec3bc5a502f800b28b56f3"
+  "versionCode": 24,
+  "versionName": "0.4.20",
+  "url": "/apk/two-wheel-control-24.apk",
+  "size": 4534064,
+  "sha256": "7edab88356f14a48707a16360d8164bc4ee557c75c7fbb93d7d41458625ed1d6",
+  "note": "最新版本，建议升级",
+  "publishedAt": "2026-12-09T02:27:29+08:00"
 }

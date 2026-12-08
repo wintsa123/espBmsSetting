@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-04T02:30:51+08:00",
+  "updatedAt": "2026-12-09T02:28:40+08:00",
   "firmwares": [
     {
       "profile": "esp32",
@@ -15,11 +15,11 @@
       "profile": "esp32s3-n16r8-st7796-ft6336",
       "name": "esp32s3-n16r8-st7796-ft6336",
       "chip": "esp32s3",
-      "version": "af372f42",
+      "version": "1.4.1",
       "url": "/firmware/esp32s3-n16r8-st7796-ft6336.bin",
-      "size": 1790784,
-      "code": "8913",
-      "note": "修复 BLE API 工作任务栈溢出，增加栈余量保护。"
+      "size": 1955840,
+      "code": "7168",
+      "note": "仪表：controller"
     }
   ]
 }
