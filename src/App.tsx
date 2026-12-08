@@ -14,6 +14,7 @@ import DashboardSheet from "./DashboardSheet";
 import RideRecords from "./RideRecords";
 import { useRideData } from "./ride-data";
 import HomeDashboard from "./HomeDashboard";
+import PanelScreenCard from "./PanelScreenCard";
 import GpsRideCard from "./GpsRideCard";
 import GpsTrackMap, { type TrackPoint, validGpsPoint } from "./GpsTrackMap";
 import previewGroups from "./preview-controls.json";
@@ -732,6 +733,21 @@ export default function App() {
     throw lastError;
   }
 
+  async function fetchPanelScreenFrame(origin: string, signal: AbortSignal): Promise<Blob> {
+    const response = await fetchLocalDevice(`${origin}/api/screen`, {
+      method: "GET",
+      headers: { Accept: "image/jpeg" },
+      mode: "cors",
+      cache: "no-store",
+      signal,
+    }, false);
+    if (!response.ok) throw new Error(`${response.status} ${response.statusText}`);
+    if (!response.headers.get("content-type")?.toLowerCase().includes("image/jpeg")) {
+      throw new Error(zh ? "ESP32 未返回 JPEG 屏幕画面" : "ESP32 did not return a JPEG screen frame");
+    }
+    return response.blob();
+  }
+
   async function bleApi(path: string, options: RequestInit = {}) {
     const currentBle = bleRef.current;
     if (!currentBle.tx) throw new Error("BLE not connected");
@@ -1201,6 +1217,7 @@ export default function App() {
           <div role="progressbar" aria-label={t("battery")} aria-valuenow={soc ?? undefined} aria-valuemin={0} aria-valuemax={100} dangerouslySetInnerHTML={{ __html: socBar(soc ?? 0, "var(--md-sys-color-primary)", false, true) }} />
           <div className="hero-meta"><span>{t("firmware")} {status.version || "—"}</span><i className="sep" /><span>{t("bms")} {formatState(status.bms, t)}</span></div>
         </article> },
+          { id: "panel-screen", title: language === "zh" ? "设备屏幕" : "Panel screen", width: 4, height: 3, initial: true, content: <PanelScreenCard language={language} origin={native ? nativeWifi.current.address : baseUrl} request={(path, options, origin) => httpApi(path, options, origin)} fetchFrame={fetchPanelScreenFrame} /> },
           { id: "bms", title: language === "zh" ? "保护板" : "BMS", initial: true, content: <button className="card home-shortcut quiet" onClick={() => { if (connected && status.bms === "connected") setDeviceSheet("bms"); else setConnectionTarget("bms"); }}><DashboardIcon name="bolt" /><strong>{language === "zh" ? "保护板" : "BMS"}</strong><small>{formatState(status.bms, t)}</small></button> },
           { id: "controller", title: language === "zh" ? "控制器" : "Controller", initial: true, content: <button className="card home-shortcut quiet" onClick={() => { if (connected && status.controller_online === true) setDeviceSheet("controller"); else setConnectionTarget("controller"); }}><DashboardIcon name="gauge" /><strong>{language === "zh" ? "控制器" : "Controller"}</strong><small>{status.controller_online == null ? "—" : t(status.controller_online ? "connected" : "disconnected")}</small></button> },
           { id: "gps", title: t("recentRides"), width: 4, height: 3, initial: true, content: <GpsRideCard key={`${transport}:${baseUrl}`} language={language} connected={connected} data={rideData} onHistory={() => setDeviceSheet("history")} /> },

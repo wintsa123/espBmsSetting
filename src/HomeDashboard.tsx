@@ -28,8 +28,26 @@ export default function HomeDashboard({ cards, language, active, editing, onEdit
     let saved = defaultLayout(cards);
     try {
       saved = parseHomeLayout(localStorage.getItem(storageKey), saved);
-      // 给旧布局补加一次投屏入口，保留用户后续的删除和排序。
+      const screen = cards.find(card => card.id === "panel-screen");
+      if (screen && !localStorage.getItem(`${storageKey}.panel-screen`)) {
+        if (!saved.some(item => item.id === screen.id)) {
+          const placement = { id: screen.id, width: screen.width || 4, height: screen.height || 3 };
+          const vehicleIndex = saved.findIndex(item => item.id === "vehicle");
+          saved.splice(vehicleIndex < 0 ? 0 : vehicleIndex + 1, 0, placement);
+          localStorage.setItem(storageKey, JSON.stringify(saved));
+        }
+        localStorage.setItem(`${storageKey}.panel-screen`, "1");
+      }
       const cast = cards.find(card => card.id === "cast");
+      if (cast && !localStorage.getItem(`${storageKey}.cast-last`)) {
+        const placement = saved.find(item => item.id === cast.id);
+        if (placement) {
+          saved = [...saved.filter(item => item.id !== cast.id), placement];
+          localStorage.setItem(storageKey, JSON.stringify(saved));
+        }
+        localStorage.setItem(`${storageKey}.cast-last`, "1");
+      }
+      // 给旧布局补加一次投屏入口，保留用户后续的删除和排序。
       if (cast && !localStorage.getItem(`${storageKey}.cast`)) {
         if (!saved.some(item => item.id === cast.id)) saved = [...saved, { id: cast.id, width: cast.width || 2, height: cast.height || 1 }];
         localStorage.setItem(storageKey, JSON.stringify(saved));

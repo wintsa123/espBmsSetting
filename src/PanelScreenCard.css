@@ -1,0 +1,11 @@
+.panel-screen-card { display:flex; flex-direction:column; gap:12px; padding:16px; background:var(--bg-surface); }
+.panel-screen-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:44px; }
+.panel-screen-heading h2 { margin:0; color:var(--md-sys-color-on-surface); font-size:15px; font-weight:650; }
+.panel-screen-heading p { margin:4px 0 0; color:var(--md-sys-color-on-surface-variant); font-size:11px; }
+.panel-screen-toggle { display:grid; place-items:center; width:40px; height:40px; flex:0 0 40px; padding:9px; border:1px solid var(--md-sys-color-outline-variant); border-radius:50%; color:var(--md-sys-color-primary); background:var(--md-sys-color-surface-container-high); cursor:pointer; }
+.panel-screen-toggle svg { width:20px; height:20px; }
+.panel-screen-toggle:focus-visible { outline:2px solid var(--md-sys-color-primary); outline-offset:3px; }
+.panel-screen-view { position:relative; display:grid; place-items:center; min-height:100px; overflow:hidden; border-radius:16px; background:#080b10; }
+.panel-screen-view img { display:block; width:100%; max-height:340px; object-fit:contain; touch-action:none; user-select:none; -webkit-user-drag:none; }
+.panel-screen-placeholder { min-height:120px; display:grid; place-items:center; padding:16px; color:var(--md-sys-color-on-surface-variant); font-size:13px; text-align:center; }
+.panel-screen-status { position:absolute; inset:auto 8px 8px; padding:6px 9px; border-radius:10px; color:#fff; background:#111b; font-size:11px; text-align:center; pointer-events:none; }
