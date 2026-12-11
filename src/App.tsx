@@ -204,13 +204,17 @@ const I18N = {
     firmwareCode: "固件验证码",
     firmwareDownloading: "固件下载中",
     firmwareFile: "固件文件",
+    firmwareReady: "已选择",
     httpConnected: "热点 API 已连接",
     idle: "空闲",
     language: "语言",
+    manualFirmware: "手动更新",
+    manualFirmwareHint: "无需在线清单：选择本机 .bin 固件并输入四位验证码，直接推送到面板。",
     maxCurrent: "最大电流",
     maxDelta: "最大压差",
     network: "网络",
     noCandidates: "暂无候选设备",
+    noFirmwareSelected: "尚未选择固件文件",
     noOnlineFirmware: "未查询到可用固件",
     noRideRecords: "暂无骑行峰值记录",
     offline: "离线",
@@ -242,11 +246,13 @@ const I18N = {
     deviceTools: "设备工具",
     current: "电流",
     power: "功率",
+    pushFirmware: "推送并更新",
     readyToReboot: "待重启",
     saved: "已保存",
     saveDevice: "保存设备",
     scanBms: "扫描 BMS",
     screenRotation: "屏幕方向",
+    selectFirmware: "选择本地固件",
     setupAp: "设置热点",
     speed: "速度",
     speedUnit: "速度单位",
@@ -286,13 +292,17 @@ const I18N = {
     firmwareCode: "Firmware code",
     firmwareDownloading: "Downloading firmware",
     firmwareFile: "Firmware file",
+    firmwareReady: "Selected",
     httpConnected: "Hotspot API connected",
     idle: "idle",
     language: "Language",
+    manualFirmware: "Manual update",
+    manualFirmwareHint: "No online catalog needed: pick a local .bin and its four-digit code, then push it straight to the panel.",
     maxCurrent: "Max current",
     maxDelta: "Max delta",
     network: "Network",
     noCandidates: "No candidates",
+    noFirmwareSelected: "No firmware file selected",
     noOnlineFirmware: "No firmware available",
     noRideRecords: "No ride peak records",
     offline: "offline",
@@ -324,11 +334,13 @@ const I18N = {
     deviceTools: "Device tools",
     current: "Current",
     power: "Power",
+    pushFirmware: "Push and update",
     readyToReboot: "ready to reboot",
     saved: "Saved",
     saveDevice: "Save device",
     scanBms: "Scan BMS",
     screenRotation: "Screen rotation",
+    selectFirmware: "Choose local firmware",
     setupAp: "Setup AP",
     speed: "Speed",
     speedUnit: "Speed unit",
@@ -505,6 +517,8 @@ export default function App() {
   const [onlineLoading, setOnlineLoading] = useState(false);
   const [firmwareCheck, setFirmwareCheck] = useState<"idle" | "checked" | "error">("idle");
   const [firmwareCheckError, setFirmwareCheckError] = useState("");
+  const [firmwareUploading, setFirmwareUploading] = useState(false);
+  const firmwareInput = useRef<HTMLInputElement>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [ble, setBle] = useState<BleState>({});
@@ -1077,6 +1091,19 @@ export default function App() {
     });
   };
 
+  /* 面板清单里声明了上传项就沿用它的端点和请求头；没有（或清单读取失败）时回落到固件自带的
+     /api/ota + X-Firmware-Code，保证手动更新入口始终可用，不依赖设备动态设置。 */
+  const firmwareUpload = useMemo(() => {
+    const item = manifest?.sections.flatMap((section) => section.items)
+      .find((candidate) => candidate.kind === "upload" && typeof candidate.endpoint === "string" && candidate.endpoint.startsWith("/api/"));
+    return {
+      endpoint: item?.endpoint || "/api/ota",
+      codeHeader: item?.code_header || "X-Firmware-Code",
+      accept: item?.accept || ".bin,application/octet-stream",
+      label: item?.label?.[language] || t("pushFirmware"),
+    };
+  }, [manifest, language, t]);
+
   const submitFirmware = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (transportRef.current !== "http") {
@@ -1092,23 +1119,30 @@ export default function App() {
       return;
     }
 
-    void run(t("otaRebooting"), async () => {
-      setMessage(t("otaUploading"));
-      const upload = manifest?.sections.flatMap((section) => section.items).find((item) => item.kind === "upload");
-      if (!upload?.endpoint || !upload.code_header) throw new Error("固件不支持动态设置，请升级");
-      const response = await fetch(normalizeBaseUrl(baseUrl) + upload.endpoint, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/octet-stream",
-          [upload.code_header]: firmwareCode,
-        },
-        body: firmwareFile,
-        mode: "cors",
-        cache: "no-store",
-        targetAddressSpace: "local",
-      } as RequestInit);
-      if (!response.ok) throw new Error(otaError(response.status, t));
-    });
+    setFirmwareUploading(true);
+    setBusy(true);
+    setMessage(t("otaUploading"));
+    void (async () => {
+      try {
+        const response = await fetch(normalizeBaseUrl(baseUrl) + firmwareUpload.endpoint, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/octet-stream",
+            [firmwareUpload.codeHeader]: firmwareCode,
+          },
+          body: firmwareFile,
+          mode: "cors",
+          cache: "no-store",
+          targetAddressSpace: "local",
+        } as RequestInit);
+        setMessage(response.ok ? t("otaRebooting") : otaError(response.status, t));
+      } catch {
+        setMessage(t("otaFailed"));
+      } finally {
+        setFirmwareUploading(false);
+        setBusy(false);
+      }
+    })();
   };
 
   async function loadOnlineFirmwares() {
@@ -1289,7 +1323,23 @@ export default function App() {
         <section className="card stack settings-detail update-card" aria-labelledby="settings-update-title">
           <div className="card-head"><span className="muted"><DashboardIcon name="download" size={20} /></span><h2 className="card-title" id="settings-update-title">{language === "zh" ? "更新" : "Updates"}</h2></div>
         <ClientUpdateCards language={language} appInfo={appInfo} />
-        <UpdateCard badge="OTA" source={firmwareSource} onSourceChange={value => { setFirmwareSource(value); setOnlineFirmwares([]); setOnlineFirmware(undefined); setFirmwareFile(undefined); setFirmwareCode(""); setFirmwareCheck("idle"); setFirmwareCheckError(""); }} language={language} title={language === "zh" ? "固件更新" : "Firmware update"} version={`${language === "zh" ? "当前面板" : "Current panel"} ${status.version || "—"}`} checking={onlineLoading || busy} onCheck={() => void loadOnlineFirmwares()} status={onlineLoading ? (language === "zh" ? "正在检查…" : "Checking…") : firmwareCheck === "error" ? (language === "zh" ? "检查失败，请重试或切换链路" : "Failed; retry or switch source") : firmwareCheck === "checked" ? (language === "zh" ? `找到 ${onlineFirmwares.length} 款固件` : `${onlineFirmwares.length} releases found`) : (language === "zh" ? "尚未检查" : "Not checked")}>
+        <UpdateCard badge="OTA" source={firmwareSource} onSourceChange={value => { setFirmwareSource(value); setOnlineFirmwares([]); setOnlineFirmware(undefined); setFirmwareFile(undefined); setFirmwareCode(""); setFirmwareCheck("idle"); setFirmwareCheckError(""); }} language={language} title={language === "zh" ? "固件更新" : "Firmware update"} version={`${language === "zh" ? "当前面板" : "Current panel"} ${status.version || "—"}`} checking={onlineLoading || busy} onCheck={() => void loadOnlineFirmwares()} status={onlineLoading ? (language === "zh" ? "正在检查…" : "Checking…") : firmwareCheck === "error" ? (language === "zh" ? "检查失败，请重试或切换链路" : "Failed; retry or switch source") : firmwareCheck === "checked" ? (language === "zh" ? `找到 ${onlineFirmwares.length} 款固件` : `${onlineFirmwares.length} releases found`) : (language === "zh" ? "尚未检查" : "Not checked")}
+          subpage={{
+            title: t("manualFirmware"),
+            actionLabel: t("manualFirmware"),
+            children: (
+              <form className="stack device-forms update-details" onSubmit={submitFirmware}>
+                <p className="card-sub">{t("manualFirmwareHint")}</p>
+                <button className="btn tonal" type="button" disabled={busy || transport !== "http"} onClick={() => firmwareInput.current?.click()}>{t("selectFirmware")}</button>
+                <input ref={firmwareInput} type="file" accept={firmwareUpload.accept} aria-label={t("selectFirmware")} hidden onChange={(event) => { setFirmwareFile(event.target.files?.[0]); setFirmwareCode(""); setOnlineFirmware(undefined); }} />
+                <p className="card-sub">{firmwareFile ? `${t("firmwareReady")} · ${firmwareFile.name} · ${(firmwareFile.size / 1024).toFixed(0)} KB` : t("noFirmwareSelected")}</p>
+                <label><span>{t("firmwareCode")}</span><input value={firmwareCode} inputMode="numeric" autoComplete="one-time-code" minLength={4} maxLength={4} pattern="[0-9]{4}" disabled={busy} onChange={(event) => setFirmwareCode(event.target.value.replace(/\D/g, "").slice(0, 4))} /></label>
+                <button className="btn" type="submit" disabled={busy || transport !== "http" || !firmwareFile || !/^[0-9]{4}$/.test(firmwareCode)}>{firmwareUpload.label}</button>
+                {firmwareUploading && <div className="update-progress" role="progressbar" aria-label={t("otaUploading")}><i /></div>}
+                {transport !== "http" && <p className="empty">{t("otaHttpOnly")}</p>}
+              </form>
+            ),
+          }}>
         {firmwareCheckError && <p className="empty" role="status">{firmwareCheckError}</p>}
         <div className="stack">
           <h2>{t("onlineFirmware")}</h2>
@@ -1297,19 +1347,15 @@ export default function App() {
             onChange={value => { setOnlineFirmware(onlineFirmwares.find(item => item.profile === value)); setFirmwareFile(undefined); setFirmwareCode(""); }}
             options={[{ value: "", label: onlineFirmwares.length === 0 ? t("noOnlineFirmware") : "—" }, ...onlineFirmwares.map(item => ({ value: item.profile, label: `${item.name || item.profile}${item.version ? ` v${item.version}` : ""}${item.chip ? ` [${item.chip}]` : ""}` }))]} />
           <button className="btn tonal" type="button" disabled={busy || !onlineFirmware} onClick={() => onlineFirmware && void pickOnlineFirmware(onlineFirmware.profile)}>{language === "zh" ? "下载所选固件" : "Download selected firmware"}</button>
-          {firmwareFile && <p className="card-sub">{language === "zh" ? "已准备" : "Ready"} · {firmwareFile.name} · {(firmwareFile.size / 1024).toFixed(0)} KB</p>}
-          <p className="card-sub">{language === "zh" ? "选择匹配硬件的固件后下载；刷写前仍需确认文件和验证码。" : "Download firmware matching your hardware, then confirm the file and verification code before flashing."}</p>
+          {onlineFirmware && firmwareFile && <p className="card-sub">{language === "zh" ? "已准备" : "Ready"} · {firmwareFile.name} · {(firmwareFile.size / 1024).toFixed(0)} KB</p>}
+          <p className="card-sub">{language === "zh" ? "选择匹配硬件的固件后下载；下载完成后才能更新。" : "Download firmware matching your hardware; the update button unlocks when the download finishes."}</p>
         </div>
-        {manifest?.sections.filter((section) => section.id === "update").map((section) => (
-          <form className="stack" key={section.id} onSubmit={submitFirmware}>
-            <h2>{section.label[language]}</h2>
-            <ManifestControl item={section.items[0]} language={language} busy={busy} value="" candidates={[]} onValue={() => {}} onAction={() => {}} onLoadChoices={() => {}} onSubmitChoice={() => {}} />
-            <label><span>{t("firmwareFile")}</span><input type="file" accept={section.items[0]?.accept} required={!firmwareFile} onChange={(event) => { setFirmwareFile(event.target.files?.[0]); setFirmwareCode(""); }} /></label>
-            {firmwareFile && <p className="card-sub">{firmwareFile.name} · {(firmwareFile.size / 1024).toFixed(0)} KB</p>}
-            <label><span>{t("firmwareCode")}</span><input value={firmwareCode} inputMode="numeric" minLength={4} maxLength={4} required onChange={(event) => setFirmwareCode(event.target.value.replace(/\D/g, "").slice(0, 4))} /></label>
-            <button type="submit" disabled={busy || transport !== "http" || !firmwareFile || !/^[0-9]{4}$/.test(firmwareCode)}>{section.items[0]?.label[language]}</button>
-          </form>
-        ))}
+        <form className="stack" onSubmit={submitFirmware}>
+          <label><span>{t("firmwareCode")}</span><input value={firmwareCode} inputMode="numeric" autoComplete="one-time-code" minLength={4} maxLength={4} pattern="[0-9]{4}" disabled={busy} onChange={(event) => setFirmwareCode(event.target.value.replace(/\D/g, "").slice(0, 4))} /></label>
+          <button className="btn" type="submit" disabled={busy || transport !== "http" || !firmwareFile || !onlineFirmware || !/^[0-9]{4}$/.test(firmwareCode)}>{t("update")}</button>
+          {firmwareUploading && <div className="update-progress" role="progressbar" aria-label={t("otaUploading")}><i /></div>}
+          {transport !== "http" && <p className="empty">{t("otaHttpOnly")}</p>}
+        </form>
         </UpdateCard>
         </section>
       </section>

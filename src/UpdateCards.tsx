@@ -1,22 +1,36 @@
 import { ReactNode, useEffect, useRef, useState } from "react";
 import { fetchApkRelease, updateSources, sourceLabel, type AppInfo, type ApkRelease, type UpdateSource } from "./update-source";
 import { useWebUpdate } from "./web-update";
+import { dashboardIcon } from "./vendor/dashboard-parts";
 import DashboardSheet from "./DashboardSheet";
 
-export function UpdateCard({ title, version, status, checking, onCheck, language, source, onSourceChange, badge, children }: {
+export type UpdateSubpage = { title: string; subtitle?: string; closeLabel?: string; actionLabel: string; children: ReactNode };
+
+export function UpdateCard({ title, version, status, checking, onCheck, language, source, onSourceChange, badge, children, subpage }: {
   title: string; version: string; status: string; checking?: boolean; onCheck: () => void; language: "zh" | "en";
-  source: UpdateSource; onSourceChange: (source: UpdateSource) => void; badge: string; children?: ReactNode;
+  source: UpdateSource; onSourceChange: (source: UpdateSource) => void; badge: string; children?: ReactNode; subpage?: UpdateSubpage;
 }) {
   const [open, setOpen] = useState(false);
+  const [detail, setDetail] = useState(false);
   const zh = language === "zh";
+  // 二级页面复用同一个弹层：标题、返回箭头和内容整体切换，避免两个弹层互相 inert。
+  const view = detail && subpage ? subpage : null;
   return <>
     <button className="update-row quiet" type="button" aria-label={`${title} · ${zh ? "查看更新" : "View update"}`} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
       <span className="update-badge" aria-hidden="true">{badge}</span>
       <span className="update-summary"><strong>{title}</strong><span>{version}</span><span className="update-summary-status">{checking && <span className="loading-ring" aria-hidden="true" />}{status}</span></span>
       <span className="update-arrow" aria-hidden="true">›</span>
     </button>
-    <DashboardSheet open={open} title={title} subtitle={version} closeLabel={zh ? "关闭" : "Close"} onClose={() => setOpen(false)}>
-      <div className="stack device-forms update-details">
+    <DashboardSheet
+      open={open}
+      page={!!view}
+      title={view ? view.title : title}
+      subtitle={view ? view.subtitle : version}
+      closeLabel={view ? view.closeLabel || (zh ? "返回" : "Back") : (zh ? "关闭" : "Close")}
+      onClose={() => { if (view) { setDetail(false); return; } setOpen(false); }}
+      actions={!view && subpage ? <button className="iconbtn" type="button" aria-label={subpage.actionLabel} title={subpage.actionLabel} onClick={() => setDetail(true)}><span className="dashboard-icon" aria-hidden="true" dangerouslySetInnerHTML={{ __html: dashboardIcon("gear", 20) }} /></button> : undefined}
+    >
+      {view ? view.children : <div className="stack device-forms update-details">
         <span className="card-sub">{zh ? "下载链路" : "Download source"}</span>
         <div className="update-sources" role="group" aria-label={zh ? "更新链路" : "Update source"}>
           {updateSources.map(value => <button key={value} className={`btn ${source === value ? "" : "tonal"}`} type="button" aria-pressed={source === value} disabled={checking} onClick={() => { if (value !== source) onSourceChange(value); }}>{sourceLabel(value)}</button>)}
@@ -25,7 +39,7 @@ export function UpdateCard({ title, version, status, checking, onCheck, language
         <div className="update-check-row"><p className="update-card-status" role="status" aria-live="polite">{checking && <span className="loading-ring" aria-hidden="true" />}{status}</p><button className="btn tonal update-card-check" type="button" disabled={checking} onClick={onCheck}>{checking ? (zh ? "处理中…" : "Working…") : (zh ? "检查更新" : "Check for updates")}</button></div>
         {children}
         <button className="btn tonal" type="button" onClick={() => setOpen(false)}>{zh ? "返回" : "Back"}</button>
-      </div>
+      </div>}
     </DashboardSheet>
   </>;
 }
